@@ -15,6 +15,82 @@ use crate::ui::widgets::{self, RowPlace, thousands};
 /// below it takes its clicks and drags.
 const SEEK_GRAB: f32 = 12.0;
 
+/// The narrowest the song's title and artists get before icons go.
+const MIN_TEXT: f32 = 150.0;
+
+/// The bar's optional icons. When the bar is too narrow for all of them,
+/// they go one by one, the least needed first (`HIDE_ORDER`), so nothing
+/// overlaps.
+const VISUALISER: usize = 0;
+const LASTFM: usize = 1;
+const FULLSCREEN: usize = 2;
+const FULL_VIEW: usize = 3;
+const TOGETHER: usize = 4;
+const SLIDER: usize = 5;
+const DISLIKE: usize = 6;
+const REPEAT: usize = 7;
+const SHUFFLE: usize = 8;
+const LYRICS: usize = 9;
+const LIKE: usize = 10;
+const QUEUE: usize = 11;
+
+/// What the bar shows of its optional icons.
+type Fit = [bool; 12];
+
+/// An icon button's width at `size`, as `widgets::icon_button` makes it.
+fn icon_w(size: f32) -> f32 {
+    size + 2.0 * (size * 0.45).max(6.0)
+}
+
+/// Which icons fit in `room` (the bar's width less its margins), and how
+/// wide the right-hand group is then.
+fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
+    let track = app.current();
+    let local = track.is_some_and(|t| t.is_local());
+    let song = track.is_some();
+    let lastfm = song && !local && app.lastfm.status() == crate::lastfm::Status::Connected;
+    // Each icon's width with its gap; none for one that isn't there at all.
+    let gap_right = 2.0;
+    let gap_middle = 12.0;
+    let mut width = [0.0f32; 12];
+    width[VISUALISER] = icon_w(20.0) + gap_right;
+    width[LASTFM] = if lastfm { 60.0 + gap_middle + icon_w(20.0) + gap_middle } else { 0.0 };
+    width[FULLSCREEN] = icon_w(18.0) + gap_right;
+    width[FULL_VIEW] = icon_w(19.0) + gap_right;
+    width[TOGETHER] = icon_w(20.0) + gap_right;
+    width[SLIDER] = 96.0 + 8.0 + gap_right;
+    width[DISLIKE] = if song && !local { icon_w(20.0) + gap_middle } else { 0.0 };
+    width[REPEAT] = icon_w(20.0) + gap_right;
+    width[SHUFFLE] = icon_w(20.0) + gap_right;
+    width[LYRICS] = icon_w(20.0) + gap_right;
+    width[LIKE] = width[DISLIKE];
+    width[QUEUE] = icon_w(20.0) + gap_right;
+    let middle_items = [LASTFM, DISLIKE, LIKE];
+    // Always there: the transport, the mute button, and with a song its
+    // artwork, the narrowest its names get, and More.
+    let middle_base = if song { 48.0 + gap_middle + MIN_TEXT + gap_middle + icon_w(20.0) } else { 0.0 };
+    let base = left_w + 16.0 + middle_base + 16.0 + icon_w(20.0);
+    // In a session, Together is worth more than the volume slider.
+    let together_late = app.together.session.is_some();
+    let order: Vec<usize> = [VISUALISER, LASTFM, FULLSCREEN, FULL_VIEW]
+        .into_iter()
+        .chain((!together_late).then_some(TOGETHER))
+        .chain([SLIDER])
+        .chain(together_late.then_some(TOGETHER))
+        .chain([DISLIKE, REPEAT, SHUFFLE, LYRICS, LIKE, QUEUE])
+        .collect();
+    let mut shown: Fit = [true; 12];
+    let total = |shown: &Fit| base + (0..12).filter(|&i| shown[i]).map(|i| width[i]).sum::<f32>();
+    for &i in &order {
+        if total(&shown) <= room {
+            break;
+        }
+        shown[i] = false;
+    }
+    let right = icon_w(20.0) + (0..12).filter(|&i| shown[i] && !middle_items.contains(&i)).map(|i| width[i]).sum::<f32>();
+    (shown, right)
+}
+
 pub fn show(app: &mut App, ui: &mut Ui) {
     let rect = ui.max_rect();
     // Under the seek bar's line and knob, in the same layer: drawn first.
@@ -24,13 +100,21 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     // the artwork.
     let inner = Rect::from_min_max(rect.min + vec2(16.0, 3.0), rect.max - vec2(16.0, 0.0));
     let left_w = 260.0f32.min(inner.width() * 0.3);
-    let right_w = 424.0f32.min(inner.width() * 0.38);
+    // The right-hand group as wide as what fits of it; the song gets the
+    // rest. Each part is clipped to its own room, so nothing draws over
+    // another even if a measure is off.
+    let (shown, right_w) = fit(app, inner.width(), left_w);
     let left = Rect::from_min_size(inner.min, vec2(left_w, inner.height()));
     let right = Rect::from_min_max(pos2(inner.right() - right_w, inner.top()), inner.max);
     let middle = Rect::from_min_max(pos2(left.right() + 16.0, inner.top()), pos2(right.left() - 16.0, inner.bottom()));
-    transport(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center))));
-    now(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(middle).layout(Layout::left_to_right(Align::Center))));
-    extras(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center))));
+    let part = |ui: &mut Ui, rect: Rect, layout: Layout| {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+        child.set_clip_rect(rect.expand2(vec2(0.0, 8.0)).intersect(ui.clip_rect()));
+        child
+    };
+    transport(app, &mut part(ui, left, Layout::left_to_right(Align::Center)));
+    now(app, &mut part(ui, middle, Layout::left_to_right(Align::Center)), &shown);
+    extras(app, &mut part(ui, right, Layout::right_to_left(Align::Center)), &shown);
 }
 
 /// What draws over the page from the bar: above the page, unclipped, so
@@ -186,7 +270,7 @@ fn transport(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn now(app: &mut App, ui: &mut Ui) {
+fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
     let Some(track) = app.current().cloned() else {
         return;
     };
@@ -196,7 +280,7 @@ fn now(app: &mut App, ui: &mut Ui) {
     // With Last.fm connected, how often the person has played the song and
     // its artist there, before its logo.
     let plays = match track.artists.first() {
-        Some(artist) if app.lastfm.status() == crate::lastfm::Status::Connected => {
+        Some(artist) if shown[LASTFM] && app.lastfm.status() == crate::lastfm::Status::Connected => {
             Some((app.lastfm.plays(&artist.name, track.romanized_title()), artist.name.clone()))
         }
         _ => None,
@@ -221,7 +305,9 @@ fn now(app: &mut App, ui: &mut Ui) {
     // Dislike, like and more: three icon buttons and their gaps (a song on
     // this PC has only More).
     let local = track.is_local();
-    let buttons_w = if local { 38.0 + 12.0 } else { 3.0 * 38.0 + 2.0 * 12.0 + 12.0 } + lastfm_w;
+    let (dislike_shown, like_shown) = (!local && shown[DISLIKE], !local && shown[LIKE]);
+    let rate_w = [dislike_shown, like_shown].iter().filter(|&&s| s).count() as f32 * (38.0 + 12.0);
+    let buttons_w = 38.0 + 12.0 + rate_w + lastfm_w;
     let text_w = (width - 48.0 - 12.0 - buttons_w).max(60.0);
     ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -288,13 +374,13 @@ fn now(app: &mut App, ui: &mut Ui) {
         }
     }
     let mut cx = app.cx();
-    if !local && widgets::icon_button(ui, dislike_icon, 20.0, theme::text(), "Dislike").clicked() {
+    if dislike_shown && widgets::icon_button(ui, dislike_icon, 20.0, theme::text(), "Dislike").clicked() {
         cx.push(Action::Rate(
             track.video_id.clone(),
             if like == Some(Like::Disliked) { Rating::None } else { Rating::Dislike },
         ));
     }
-    if !local && widgets::icon_button_scaled(ui, like_icon, 20.0, theme::text(), "Like", pop).clicked() {
+    if like_shown && widgets::icon_button_scaled(ui, like_icon, 20.0, theme::text(), "Like", pop).clicked() {
         if like != Some(Like::Liked) {
             ui.data_mut(|d| d.insert_temp(pop_id, now));
         }
@@ -311,7 +397,7 @@ fn now(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn extras(app: &mut App, ui: &mut Ui) {
+fn extras(app: &mut App, ui: &mut Ui, shown: &Fit) {
     ui.spacing_mut().item_spacing.x = 2.0;
     let (icon, tip) = if app.full_view {
         (Icon::Collapse, "Close the player (Esc)")
@@ -323,14 +409,24 @@ fn extras(app: &mut App, ui: &mut Ui) {
     } else {
         (Icon::Fullscreen, "Full screen (F11)")
     };
-    if widgets::icon_button(ui, screen_icon, 18.0, theme::text_dim(), screen_tip).clicked() {
+    if shown[FULLSCREEN] && widgets::icon_button(ui, screen_icon, 18.0, theme::text_dim(), screen_tip).clicked() {
         app.actions.push(Action::ToggleFullscreen);
     }
-    if widgets::icon_button(ui, icon, 19.0, theme::text_dim(), tip).clicked() {
+    if shown[FULL_VIEW] && widgets::icon_button(ui, icon, 19.0, theme::text_dim(), tip).clicked() {
         app.actions.push(Action::ToggleFullView);
     }
-    // The visualiser: a click turns it on or off; the right button picks
-    // how it draws, and what it follows.
+    visualiser_button(app, ui, shown);
+    side_buttons(app, ui, shown);
+    ui.add_space(8.0);
+    volume(app, ui, shown[SLIDER]);
+}
+
+/// The visualiser: a click turns it on or off; the right button picks how
+/// it draws, and what it follows.
+fn visualiser_button(app: &mut App, ui: &mut Ui, shown: &Fit) {
+    if !shown[VISUALISER] {
+        return;
+    }
     let (on, mode, focus) = (app.settings.visualiser, app.settings.visualiser_mode, app.settings.visualiser_focus);
     let tip = if on { "Visualiser is on (right-click for its styles)" } else { "Visualiser" };
     let r = widgets::icon_button(ui, Icon::Visualiser, 20.0, if on { theme::text() } else { theme::text_faint() }, tip);
@@ -364,6 +460,10 @@ fn extras(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// Lyrics, Up next, Listen together, shuffle and repeat, as many as fit.
+fn side_buttons(app: &mut App, ui: &mut Ui, shown: &Fit) {
     let (lyrics_on, queue_on) = if app.full_view {
         (app.full_tab == SideTab::Lyrics, app.full_tab == SideTab::UpNext)
     } else {
@@ -374,10 +474,10 @@ fn extras(app: &mut App, ui: &mut Ui) {
     };
     // In the full view these pick its tab; the panel there never closes.
     let full = app.full_view;
-    if widgets::icon_button(ui, Icon::Lyrics, 20.0, if lyrics_on { theme::text() } else { theme::text_dim() }, "Lyrics").clicked() {
+    if shown[LYRICS] && widgets::icon_button(ui, Icon::Lyrics, 20.0, if lyrics_on { theme::text() } else { theme::text_dim() }, "Lyrics").clicked() {
         app.actions.push(if lyrics_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::Lyrics) });
     }
-    if widgets::icon_button(ui, Icon::Queue, 20.0, if queue_on { theme::text() } else { theme::text_dim() }, "Up next (Q)").clicked() {
+    if shown[QUEUE] && widgets::icon_button(ui, Icon::Queue, 20.0, if queue_on { theme::text() } else { theme::text_dim() }, "Up next (Q)").clicked() {
         app.actions.push(if queue_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::UpNext) });
     }
     // Listen together: a dot while in a session, the accent with unread
@@ -385,40 +485,44 @@ fn extras(app: &mut App, ui: &mut Ui) {
     let together_on = if full { app.full_tab == SideTab::Together } else { app.settings.side_panel && app.side_tab == SideTab::Together };
     let in_session = app.together.session.as_ref();
     let unread = in_session.is_some_and(|s| s.unread > 0);
-    let r = widgets::icon_button(ui, Icon::Users, 20.0, if together_on || in_session.is_some() { theme::text() } else { theme::text_dim() }, "Listen together");
-    if in_session.is_some() {
-        if unread {
-            ui.painter().circle_filled(egui::pos2(r.rect.right() - 6.0, r.rect.top() + 6.0), 3.5, theme::accent());
-        } else {
-            dot(ui, r.rect);
+    if shown[TOGETHER] {
+        let r = widgets::icon_button(ui, Icon::Users, 20.0, if together_on || in_session.is_some() { theme::text() } else { theme::text_dim() }, "Listen together");
+        if in_session.is_some() {
+            if unread {
+                ui.painter().circle_filled(egui::pos2(r.rect.right() - 6.0, r.rect.top() + 6.0), 3.5, theme::accent());
+            } else {
+                dot(ui, r.rect);
+            }
         }
-    }
-    if r.clicked() {
-        app.actions.push(if together_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::Together) });
+        if r.clicked() {
+            app.actions.push(if together_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::Together) });
+        }
     }
     let shuffle = app.queue.shuffle;
     let shuffle_tint = if shuffle { theme::text() } else { theme::text_faint() };
-    let r = widgets::icon_button(ui, Icon::Shuffle, 20.0, shuffle_tint, if shuffle { "Shuffle is on" } else { "Shuffle" });
-    if shuffle {
-        dot(ui, r.rect);
-    }
-    if r.clicked() {
-        app.actions.push(Action::ToggleShuffle);
+    if shown[SHUFFLE] {
+        let r = widgets::icon_button(ui, Icon::Shuffle, 20.0, shuffle_tint, if shuffle { "Shuffle is on" } else { "Shuffle" });
+        if shuffle {
+            dot(ui, r.rect);
+        }
+        if r.clicked() {
+            app.actions.push(Action::ToggleShuffle);
+        }
     }
     let (icon, tip, on) = match app.settings.repeat {
         Repeat::Off => (Icon::Repeat, "Repeat", false),
         Repeat::All => (Icon::Repeat, "Repeat all", true),
         Repeat::One => (Icon::RepeatOne, "Repeat one", true),
     };
-    let r = widgets::icon_button(ui, icon, 20.0, if on { theme::text() } else { theme::text_faint() }, tip);
-    if on {
-        dot(ui, r.rect);
+    if shown[REPEAT] {
+        let r = widgets::icon_button(ui, icon, 20.0, if on { theme::text() } else { theme::text_faint() }, tip);
+        if on {
+            dot(ui, r.rect);
+        }
+        if r.clicked() {
+            app.actions.push(Action::CycleRepeat);
+        }
     }
-    if r.clicked() {
-        app.actions.push(Action::CycleRepeat);
-    }
-    ui.add_space(8.0);
-    volume(app, ui);
 }
 
 
@@ -428,9 +532,25 @@ fn dot(ui: &Ui, rect: Rect) {
         .circle_filled(pos2(rect.center().x, rect.bottom() - 3.0), 2.0, theme::accent());
 }
 
-fn volume(app: &mut App, ui: &mut Ui) {
-    let (rect, response) = ui.allocate_exact_size(vec2(96.0, 28.0), Sense::click_and_drag());
+/// The volume: a slider and the mute button, or with no room for the
+/// slider, the button alone, which the wheel turns up and down.
+fn volume(app: &mut App, ui: &mut Ui, slider: bool) {
     let volume = if app.settings.muted { 0.0 } else { app.settings.volume };
+    if !slider {
+        let tip = format!("Volume {}%", (volume * 100.0).round());
+        let response = widgets::icon_button(ui, volume_icon(volume), 20.0, theme::text(), &tip);
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.0 {
+                app.actions.push(Action::SetVolume((volume + scroll / 600.0).clamp(0.0, 1.0)));
+            }
+        }
+        if response.clicked() {
+            app.actions.push(Action::ToggleMute);
+        }
+        return;
+    }
+    let (rect, response) = ui.allocate_exact_size(vec2(96.0, 28.0), Sense::click_and_drag());
     let line = Rect::from_min_max(pos2(rect.left() + 4.0, rect.center().y - 2.0), pos2(rect.right() - 4.0, rect.center().y + 2.0));
     ui.painter().rect_filled(line, CornerRadius::same(2), Color32::from_white_alpha(40));
     let x = line.left() + line.width() * volume;
@@ -456,15 +576,18 @@ fn volume(app: &mut App, ui: &mut Ui) {
     }
     let response = response.on_hover_text(format!("Volume {}%", (volume * 100.0).round()));
     let _ = response;
-    let icon = if volume == 0.0 {
+    if widgets::icon_button(ui, volume_icon(volume), 20.0, theme::text(), if app.settings.muted { "Unmute (M)" } else { "Mute (M)" }).clicked() {
+        app.actions.push(Action::ToggleMute);
+    }
+    let _ = Align2::CENTER_CENTER;
+}
+
+fn volume_icon(volume: f32) -> Icon {
+    if volume == 0.0 {
         Icon::Mute
     } else if volume < 0.5 {
         Icon::VolumeLow
     } else {
         Icon::Volume
-    };
-    if widgets::icon_button(ui, icon, 20.0, theme::text(), if app.settings.muted { "Unmute (M)" } else { "Mute (M)" }).clicked() {
-        app.actions.push(Action::ToggleMute);
     }
-    let _ = Align2::CENTER_CENTER;
 }

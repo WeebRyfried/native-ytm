@@ -4,6 +4,13 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.1 — 29 November 2026
+
+A player bar that fits a narrow window.
+
+- **Icons make room.** When the window gets narrow, the player bar's icons go one by one, the least needed first: the visualiser, Last.fm's counts, full screen, the full player, Listen together, the volume slider (the speaker stays, and the scroll wheel over it turns the volume), then dislike, repeat, shuffle, lyrics, like and Up next. Play, skip, More and the speaker always stay.
+- **No more overlapping.** In a narrow window the volume slider was drawn over the like buttons; each part of the bar now keeps to its own room.
+
 ## 0.5.0 — 29 November 2026
 
 Listen together.
