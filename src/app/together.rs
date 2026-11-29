@@ -180,6 +180,12 @@ impl App {
                 self.settings.together_auto_join = on;
                 self.save_settings();
             }
+            Action::TogetherPerms(perms) => {
+                if let Some(session) = self.together.session.as_mut().filter(|s| s.hosting) {
+                    session.perms = perms;
+                    session.send(Out::Perms { perms });
+                }
+            }
             _ => {}
         }
     }
@@ -220,6 +226,7 @@ impl App {
                     self.toast(format!("{name}: {line}"), ToastKind::Info);
                 }
                 Happened::Add { name, track, next } => self.add_from(name, track, next, shown),
+                Happened::Control { name, cmd } => self.control_from(&name, cmd),
                 Happened::Ended(words) => {
                     self.added_by.clear();
                     self.toast(words, ToastKind::Info);
@@ -241,6 +248,9 @@ impl App {
         if session.hosting {
             self.together_publish(fresh);
             self.together_publish_queue(fresh);
+            if fresh && let Some(session) = &self.together.session {
+                session.send(Out::Perms { perms: session.perms });
+            }
         } else {
             if fresh {
                 self.together_status = None;
@@ -394,6 +404,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, entry)| protocol::QueueItem {
+                uid: entry.uid,
                 track: shareable(entry.track.clone()),
                 added_by: self.added_by.get(&entry.uid).cloned(),
                 current: i == 0 && self.queue.current.is_some(),
@@ -404,12 +415,54 @@ impl App {
         }
     }
 
+    /// A listener: a playback or queue action the host allows goes to the
+    /// host as a command. False when it isn't allowed (or isn't one).
+    pub(super) fn together_control(&mut self, action: &Action) -> bool {
+        let Some(session) = &self.together.session else {
+            return false;
+        };
+        let cmd = match action {
+            Action::TogglePlay => protocol::Control::PlayPause,
+            Action::Next => protocol::Control::Next,
+            Action::Previous => protocol::Control::Previous,
+            Action::Seek(to) => protocol::Control::Seek { to: to.max(0.0) },
+            Action::SeekBy(by) => protocol::Control::Seek { to: (session.host_position().unwrap_or(0.0) + by).max(0.0) },
+            Action::PlayQueueEntry(uid) => protocol::Control::Play { uid: *uid },
+            Action::RemoveFromQueue(uid) => protocol::Control::Remove { uid: *uid },
+            _ => return false,
+        };
+        if !cmd.allowed(session.perms) {
+            return false;
+        }
+        session.send(Out::Control { cmd });
+        true
+    }
+
+    /// The host: a listener's command, allowed by the permissions.
+    fn control_from(&mut self, name: &str, cmd: protocol::Control) {
+        log::info!("Listen together: {name} asked for {cmd:?}");
+        let action = match cmd {
+            protocol::Control::PlayPause => Action::TogglePlay,
+            protocol::Control::Next => Action::Next,
+            protocol::Control::Previous => Action::Previous,
+            protocol::Control::Seek { to } => Action::Seek(to),
+            protocol::Control::Play { uid } => Action::PlayQueueEntry(uid),
+            protocol::Control::Remove { uid } => Action::RemoveFromQueue(uid),
+        };
+        self.apply(action);
+    }
+
     /// A listener's "Add to queue" or "Play next": the songs go to the
-    /// host's queue.
+    /// host's queue, when the host allows it.
     pub(super) fn together_add(&mut self, tracks: &[Track], next: bool) {
         let Some(session) = &self.together.session else {
             return;
         };
+        if !session.perms.add {
+            let host = session.host_name();
+            self.toast(format!("{host} controls the queue"), ToastKind::Info);
+            return;
+        }
         let mut sent = 0;
         for track in tracks.iter().filter(|t| protocol::valid_video_id(&t.video_id) && !t.is_local()).take(10) {
             session.send(Out::Add { track: shareable(track.clone()), next });

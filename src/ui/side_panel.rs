@@ -125,6 +125,9 @@ pub fn queue(app: &mut App, ui: &mut Ui) {
 fn shared_queue(app: &mut App, ui: &mut Ui) {
     let items = app.together.session.as_ref().map(|s| s.queue.clone()).unwrap_or_default();
     let host = app.together.session.as_ref().map(|s| s.host_name()).unwrap_or_default();
+    // Allowed, the rows act on the host's queue: a click plays one, the
+    // menu takes one out.
+    let may = app.together.session.as_ref().is_some_and(|s| s.perms.queue);
     ui.label(RichText::new(format!("{host}'s queue")).font(theme::semibold(15.0)).color(theme::text()));
     ui.add_space(8.0);
     let mut cx = app.cx();
@@ -134,7 +137,11 @@ fn shared_queue(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for item in &items {
-                let row = widgets::track_row_by(ui, &mut cx, &item.track, None, RowPlace::List, false, item.added_by.as_deref());
+                let place = if may && item.uid != 0 { RowPlace::Queue(item.uid) } else { RowPlace::List };
+                let row = widgets::track_row_by(ui, &mut cx, &item.track, None, place, false, item.added_by.as_deref());
+                if may && item.uid != 0 && !item.current && (row.play || row.response.clicked()) {
+                    cx.push(Action::PlayQueueEntry(item.uid));
+                }
                 if item.current {
                     let rect = row.response.rect;
                     let bar = Rect::from_min_size(rect.left_top(), vec2(3.0, rect.height()));

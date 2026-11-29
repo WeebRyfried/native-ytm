@@ -809,6 +809,7 @@ impl App {
             }
         }
         self.update_tick();
+        self.scale_tick();
         self.media_controls();
         self.tray_events();
         self.connectivity();
@@ -2839,7 +2840,9 @@ impl App {
 
     fn toggle_play(&mut self) {
         if self.together.listening() {
-            self.listening_note();
+            if !self.together_control(&Action::TogglePlay) {
+                self.listening_note();
+            }
             return;
         }
         let status = self.player.status();
@@ -3042,10 +3045,43 @@ impl App {
                 crate::theme::repaint_in(&self.ctx, due - now);
             }
         }
+        // Found: installed by itself unless that is turned off, and never in
+        // the middle of a Listen together session (the restart would drop
+        // everyone).
+        if self.settings.auto_install
+            && self.together.session.is_none()
+            && matches!(self.updater.state(), update::State::Available(_))
+        {
+            log::info!("an update was found: installing it");
+            self.updater.install();
+        }
         if let update::State::Ready(exe) = self.updater.state()
             && !self.keep_session
         {
             self.restart_into(&exe);
+        }
+    }
+
+    /// The interface grows with the window on a large screen: in
+    /// proportion to the window past the default 1280 by 820 points (at the
+    /// chosen size), so a large window looks like the default one, bigger;
+    /// up to twice, in steps of 5%.
+    fn scale_tick(&mut self) {
+        if self.out_of_sight {
+            return;
+        }
+        let base = self.settings.zoom.clamp(0.7, 2.0);
+        let current = self.ctx.zoom_factor();
+        // The window at zoom 1, whatever the zoom is now: no feedback.
+        let size = self.ctx.content_rect().size() * current / base;
+        let factor = if self.settings.scale_with_window && size.x > 0.0 {
+            (size.x / 1280.0).min(size.y / 820.0).clamp(1.0, 2.0)
+        } else {
+            1.0
+        };
+        let target = (base * factor * 20.0).round() / 20.0;
+        if (target - current).abs() > 0.001 {
+            self.ctx.set_zoom_factor(target);
         }
     }
 
@@ -3254,10 +3290,14 @@ impl App {
             return;
         }
         if self.together.listening() && action.changes_playback() {
-            self.listening_note();
+            // What the host lets listeners do goes to the host to do.
+            if !self.together_control(&action) {
+                self.listening_note();
+            }
             return;
         }
         match action {
+            Action::TogetherPerms(_) |
             Action::TogetherStart
             | Action::TogetherJoin(_)
             | Action::TogetherAnswerInvite(_)
@@ -3809,6 +3849,10 @@ impl App {
             Action::ShowSidePanel(tab) => {
                 if self.full_view {
                     self.full_tab = tab;
+                    if self.settings.full_art_only {
+                        self.settings.full_art_only = false;
+                        self.save_settings();
+                    }
                 } else {
                     self.settings.side_panel = true;
                     self.side_tab = tab;
@@ -3817,6 +3861,10 @@ impl App {
                 if tab == SideTab::Lyrics {
                     self.request_lyrics();
                 }
+            }
+            Action::ToggleFullArtOnly => {
+                self.settings.full_art_only = !self.settings.full_art_only;
+                self.save_settings();
             }
             Action::ToggleFullView => {
                 if self.fullscreen {

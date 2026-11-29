@@ -26,6 +26,10 @@ pub enum Out {
     Queue { items: Vec<QueueItem> },
     /// A listener's song for the host's queue: next, or at the end.
     Add { track: Track, next: bool },
+    /// The host: what listeners may do.
+    Perms { perms: Perms },
+    /// A listener: playback or the queue, for the host to do if allowed.
+    Control { cmd: Control },
     /// How a listener is keeping up, for the host's list.
     Status { status: Status },
     Chat { text: String },
@@ -54,6 +58,8 @@ pub enum In {
         most: u32,
         #[serde(default)]
         queue: Vec<QueueItem>,
+        #[serde(default)]
+        perms: Option<Perms>,
     },
     Joined { peer: Peer },
     Left { id: String },
@@ -63,6 +69,9 @@ pub enum In {
     Queue { items: Vec<QueueItem> },
     /// To the host: someone's song for the queue.
     Add { from: ChatFrom, track: Track, next: bool },
+    Perms { perms: Perms },
+    /// To the host: someone's command.
+    Control { from: ChatFrom, cmd: Control },
     Chat(Chat),
     Pong { c: i64, s: i64 },
     Locked { on: bool },
@@ -99,10 +108,61 @@ pub struct State {
     pub at: i64,
 }
 
+/// What the host lets listeners do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Perms {
+    /// Add to queue and Play next.
+    pub add: bool,
+    /// Play, pause, skip and seek.
+    pub playback: bool,
+    /// Play a song from the queue, or take one out.
+    pub queue: bool,
+}
+
+/// Full control, unless the host takes some away.
+impl Default for Perms {
+    fn default() -> Self {
+        Self { add: true, playback: true, queue: true }
+    }
+}
+
+impl Perms {
+    pub fn full(self) -> bool {
+        self.add && self.playback && self.queue
+    }
+}
+
+/// A listener's command for the host's player.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Control {
+    PlayPause,
+    Next,
+    Previous,
+    Seek { to: f64 },
+    /// A song in the host's queue, by its entry id there.
+    Play { uid: u64 },
+    Remove { uid: u64 },
+}
+
+impl Control {
+    /// Whether `perms` allow it.
+    pub fn allowed(self, perms: Perms) -> bool {
+        match self {
+            Control::PlayPause | Control::Next | Control::Previous | Control::Seek { .. } => perms.playback,
+            Control::Play { .. } | Control::Remove { .. } => perms.queue,
+        }
+    }
+}
+
 /// A song in the host's Up Next, and who added it (when someone did, in
 /// the session).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueItem {
+    /// Its entry id in the host's queue, for commands about it.
+    #[serde(default)]
+    pub uid: u64,
     pub track: Track,
     #[serde(default)]
     pub added_by: Option<String>,
@@ -216,6 +276,21 @@ mod tests {
         assert_eq!(room_from_link(&format!("  {room} ")).as_deref(), Some(room));
         assert_eq!(room_from_link("native-ytm://join/short"), None);
         assert_eq!(room_from_link("https://example.com/j/bad-room-name-here"), None);
+    }
+
+    #[test]
+    fn permissions() {
+        let full = Perms::default();
+        assert!(full.full());
+        let only_add = Perms { add: true, playback: false, queue: false };
+        assert!(!Control::Next.allowed(only_add));
+        assert!(!Control::Remove { uid: 3 }.allowed(only_add));
+        assert!(Control::Seek { to: 4.0 }.allowed(Perms { playback: true, ..only_add }));
+        // An older relay without permissions: full control.
+        let welcome: In = serde_json::from_str(r#"{"t":"welcome","you":"a","peers":[],"state":null}"#).unwrap();
+        assert!(matches!(welcome, In::Welcome { perms: None, .. }));
+        let cmd: Control = serde_json::from_str(r#"{"do":"play","uid":7}"#).unwrap();
+        assert_eq!(cmd, Control::Play { uid: 7 });
     }
 
     #[test]

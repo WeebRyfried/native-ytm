@@ -107,6 +107,7 @@ fn session(app: &mut App, ui: &mut Ui) {
     let host = session.host_name();
     let connection = session.connection;
     let locked = session.locked;
+    let perms = session.perms;
     let host_away = session.host_away;
     let you = session.you.clone();
     let mut peers = session.peers.clone();
@@ -140,11 +141,8 @@ fn session(app: &mut App, ui: &mut Ui) {
                 app.actions.push(Action::TogetherLeave);
             }
             if hosting {
-                let (icon, tip) = if locked { (Icon::Lock, "Unlock") } else { (Icon::Unlock, "Lock") };
-                let tint = if locked { theme::text() } else { theme::text_dim() };
-                if widgets::icon_button(ui, icon, 18.0, tint, tip).clicked() {
-                    app.actions.push(Action::TogetherLock(!locked));
-                }
+                let r = widgets::icon_button(ui, Icon::Settings, 18.0, theme::text_dim(), "Permissions");
+                permissions_popup(app, ui, &r, perms, locked);
             }
             if let Some(url) = &invite
                 && widgets::icon_button(ui, Icon::Link, 18.0, theme::text_dim(), "Copy invite link").clicked()
@@ -335,4 +333,81 @@ pub fn invite_dialog(app: &mut App, ctx: &egui::Context) {
     if let Some(yes) = answer {
         app.actions.push(Action::TogetherAnswerInvite(yes));
     }
+}
+
+/// The permissions popup under the settings icon. Its open state is kept
+/// here, changed once a frame: egui's own toggle ran again in the frame's
+/// second pass (a popup's first frame sizes itself) and closed it at once.
+/// A click outside it, or Escape, closes it.
+fn permissions_popup(app: &mut App, ui: &mut Ui, anchor: &egui::Response, perms: protocol::Perms, locked: bool) {
+    let id = anchor.id.with("permissions-open");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let (mut open, toggled_at) = ui.ctx().data(|d| d.get_temp::<(bool, u64)>(id)).unwrap_or((false, u64::MAX));
+    let mut at = toggled_at;
+    if anchor.clicked() && toggled_at != frame {
+        open = !open;
+        at = frame;
+    }
+    if open {
+        let shown = egui::Popup::from_response(anchor)
+            .open(true)
+            .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+            .show(|ui| permissions(app, ui, perms, locked));
+        let outside = ui.input(|i| i.pointer.any_click())
+            && !anchor.clicked()
+            && shown.as_ref().is_some_and(|s| !s.response.contains_pointer());
+        if (outside || ui.input(|i| i.key_pressed(Key::Escape))) && toggled_at != frame {
+            open = false;
+            at = frame;
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, (open, at)));
+}
+
+/// The host's permissions popup: what listeners may do, all of it at once,
+/// and whether new people may join.
+fn permissions(app: &mut App, ui: &mut Ui, perms: protocol::Perms, locked: bool) {
+    ui.set_width(270.0);
+    ui.add_space(4.0);
+    let mut p = perms;
+    let mut changed = false;
+    if switch_row(ui, "Add songs", p.add) {
+        p.add = !p.add;
+        changed = true;
+    }
+    if switch_row(ui, "Play, pause, skip and seek", p.playback) {
+        p.playback = !p.playback;
+        changed = true;
+    }
+    if switch_row(ui, "Play and remove queued songs", p.queue) {
+        p.queue = !p.queue;
+        changed = true;
+    }
+    ui.separator();
+    if switch_row(ui, "Full control", p.full()) {
+        let on = !p.full();
+        p = protocol::Perms { add: on, playback: on, queue: on };
+        changed = true;
+    }
+    ui.separator();
+    if switch_row(ui, "Let new people join", !locked) {
+        app.actions.push(Action::TogetherLock(!locked));
+    }
+    if changed {
+        app.actions.push(Action::TogetherPerms(p));
+    }
+}
+
+/// A label and a switch across the row; true when either was clicked.
+fn switch_row(ui: &mut Ui, label: &str, on: bool) -> bool {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), Layout::right_to_left(Align::Center), |ui| {
+        let flip = super::settings::switch(ui, on).clicked();
+        let text = ui
+            .with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(label).color(theme::text()).font(theme::regular(13.5))).truncate().sense(Sense::click()))
+            })
+            .inner;
+        flip || text.clicked()
+    })
+    .inner
 }

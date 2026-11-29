@@ -4,6 +4,16 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.2 — 29 November 2026
+
+What listeners may do, a bigger look on big screens, and updates that install themselves.
+
+- **Permissions for listeners.** The settings icon beside the invite link in a Listen together session opens what listeners may do: add songs, play, pause, skip and seek, play and remove queued songs, or full control (everything, as it starts), and whether new people may join.
+- **Scales with the window.** On a large screen the interface grows with the window, so a big window looks like the default one, bigger (up to twice). Settings, Window, can turn it off.
+- **The artwork alone.** In the full player, the arrow between the artwork and the tabs puts the tabs away and brings the artwork to the middle; again to bring them back.
+- **Updates install themselves.** An update found is downloaded and installed by itself, the music carrying on (never in the middle of a Listen together session). Settings can turn that off and leave the Update button.
+- **New defaults.** The Artwork look and the song-change note at the top of the screen are on to begin with. Settings already saved keep their choices.
+
 ## 0.5.1 — 29 November 2026
 
 A player bar that fits a narrow window.

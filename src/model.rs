@@ -311,6 +311,8 @@ pub enum Action {
     ToggleSidePanel,
     /// The full-window player, or back.
     ToggleFullView,
+    /// The full player's tabs put away (the artwork alone), or back.
+    ToggleFullArtOnly,
     /// The full-window player filling the screen, or back.
     ToggleFullscreen,
     /// Opens the folder picker to add a folder of music.
@@ -400,6 +402,8 @@ pub enum Action {
     TogetherPicture(String),
     /// Links from Discord join without asking, or not.
     TogetherAutoJoin(bool),
+    /// The host: what listeners may do.
+    TogetherPerms(crate::together::protocol::Perms),
 }
 
 impl Action {

@@ -66,6 +66,8 @@ pub struct Session {
     pub state: Option<State>,
     /// The host's Up Next (listening).
     pub queue: Vec<protocol::QueueItem>,
+    /// What listeners may do: the host's choice, as last heard (or made).
+    pub perms: protocol::Perms,
     /// The relay's clock less this PC's, in milliseconds, from the
     /// quickest ping answered; and that ping's round trip.
     clock: Option<(i64, i64)>,
@@ -129,6 +131,9 @@ pub enum Happened {
     State,
     /// To the host: someone's song for the queue.
     Add { name: String, track: crate::api::model::Track, next: bool },
+    /// To the host: someone's command, already checked against the
+    /// permissions.
+    Control { name: String, cmd: protocol::Control },
     /// The session is over, and why (in words).
     Ended(String),
 }
@@ -201,6 +206,7 @@ impl Together {
             host_away: false,
             state: None,
             queue: Vec::new(),
+            perms: protocol::Perms::default(),
             clock: None,
             unread: 0,
             fresh: false,
@@ -251,9 +257,10 @@ impl Together {
 
 fn handle(session: &mut Session, message: In, chat_seen: bool, out: &mut Vec<Happened>) {
     match message {
-        In::Welcome { you, peers, state, chat, locked, host_away, most, queue } => {
+        In::Welcome { you, peers, state, chat, locked, host_away, most, queue, perms } => {
             if !session.hosting {
                 session.queue = queue;
+                session.perms = perms.unwrap_or_default();
             }
             session.you = Some(you);
             session.peers = peers;
@@ -304,8 +311,18 @@ fn handle(session: &mut Session, message: In, chat_seen: bool, out: &mut Vec<Hap
             }
         }
         In::Add { from, track, next } => {
-            if session.hosting {
+            if session.hosting && session.perms.add {
                 out.push(Happened::Add { name: from.name, track, next });
+            }
+        }
+        In::Perms { perms } => {
+            if !session.hosting {
+                session.perms = perms;
+            }
+        }
+        In::Control { from, cmd } => {
+            if session.hosting && cmd.allowed(session.perms) {
+                out.push(Happened::Control { name: from.name, cmd });
             }
         }
         In::Chat(line) => {

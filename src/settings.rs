@@ -99,6 +99,12 @@ pub struct Settings {
     pub together_picture: String,
     /// A "Listen along" link opened from Discord joins without asking.
     pub together_auto_join: bool,
+    /// An update found is downloaded and installed by itself.
+    pub auto_install: bool,
+    /// The interface grows with the window on a large screen.
+    pub scale_with_window: bool,
+    /// The full player shows the artwork alone, its tabs put away.
+    pub full_art_only: bool,
     /// Scrobble to Last.fm, once connected.
     pub scrobble: bool,
     /// Signed in, add the songs played to the account's history.
@@ -142,7 +148,7 @@ impl Default for Settings {
             repeat: Repeat::Off,
             shuffle: false,
             close_to_tray: true,
-            song_note: false,
+            song_note: true,
             language: "en".into(),
             region: String::new(),
             use_ytdlp: true,
@@ -169,6 +175,9 @@ impl Default for Settings {
             together_name: None,
             together_picture: "youtube".to_owned(),
             together_auto_join: false,
+            auto_install: true,
+            scale_with_window: true,
+            full_art_only: false,
             scrobble: true,
             history: true,
             romanized_titles: true,
@@ -179,7 +188,7 @@ impl Default for Settings {
             local_folders: Vec::new(),
             check_updates: true,
             last_version: String::new(),
-            theme: crate::theme::Theme::Classic,
+            theme: crate::theme::Theme::Artwork,
             visualiser: true,
             visualiser_mode: crate::visualiser::Mode::Wave,
             visualiser_focus: crate::visualiser::Focus::All,

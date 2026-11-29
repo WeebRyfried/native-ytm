@@ -48,7 +48,8 @@ the second with `NATIVE_YTM_PROFILE` set to another folder and
 ## What it keeps
 
 Per room, only while it is open: the host key's SHA-256, the last thing
-played, the last 50 chat lines, whether it is locked, and the install ids of
+played and the host's queue, what listeners may do, the last 50 chat lines,
+whether it is locked, and the install ids of
 people the host removed. All of it is deleted when the host ends the session,
 or a minute after the host's connection drops for good. Names are cut to 32
 characters, chat to 500, and pictures are kept only when they are from

@@ -124,6 +124,12 @@ export class Room extends DurableObject {
       case "add":
         if (me.host) return;
         return this.add(ws, me, message);
+      case "perms":
+        if (!me.host) return;
+        return this.perms(message);
+      case "control":
+        if (me.host) return;
+        return this.control(ws, me, message);
       case "status":
         me.status = cleanStatus(message.status);
         ws.serializeAttachment(me);
@@ -164,6 +170,7 @@ export class Room extends DurableObject {
         await this.ctx.storage.delete("chat");
         await this.ctx.storage.delete("state");
         await this.ctx.storage.delete("queue");
+        await this.ctx.storage.delete("perms");
       }
       // Only one host connection: an older one (a dropped connection not
       // yet noticed) goes.
@@ -202,6 +209,7 @@ export class Room extends DurableObject {
       peers: people.map((p) => peerOf(p.me)),
       state: (await this.ctx.storage.get("state")) || null,
       queue: (await this.ctx.storage.get("queue")) || [],
+      perms: (await this.ctx.storage.get("perms")) || null,
       chat: (await this.ctx.storage.get("chat")) || [],
       locked: !!(await this.ctx.storage.get("locked")),
       host_away: !hostHere,
@@ -230,6 +238,7 @@ export class Room extends DurableObject {
   async queue(message) {
     if (!Array.isArray(message.items)) return;
     const items = message.items.slice(0, 40).filter((i) => i && typeof i === "object" && i.track && typeof i.track === "object").map((i) => ({
+      uid: Number.isSafeInteger(i.uid) && i.uid >= 0 ? i.uid : 0,
       track: i.track,
       added_by: cleanText(i.added_by, 32) || null,
       current: !!i.current,
@@ -253,6 +262,34 @@ export class Room extends DurableObject {
     me.adds.push(now);
     ws.serializeAttachment(me);
     const out = { t: "add", from: { id: me.id, name: me.name, avatar: me.avatar }, track, next: !!message.next };
+    for (const p of this.people()) {
+      if (p.me.host) send(p.ws, out);
+    }
+  }
+
+  /// What the host lets listeners do, for everyone (and latecomers).
+  async perms(message) {
+    const p = message.perms || {};
+    const perms = { add: !!p.add, playback: !!p.playback, queue: !!p.queue };
+    await this.ctx.storage.put("perms", perms);
+    this.broadcast({ t: "perms", perms });
+  }
+
+  /// A listener's command for the host's player: to the host alone, whose
+  /// app does it if the listener may.
+  async control(ws, me, message) {
+    const c = message.cmd || {};
+    let cmd;
+    if (["play_pause", "next", "previous"].includes(c.do)) cmd = { do: c.do };
+    else if (c.do === "seek" && Number.isFinite(c.to) && c.to >= 0) cmd = { do: "seek", to: c.to };
+    else if ((c.do === "play" || c.do === "remove") && Number.isSafeInteger(c.uid) && c.uid >= 0) cmd = { do: c.do, uid: c.uid };
+    else return;
+    const now = Date.now();
+    me.controls = (me.controls || []).filter((t) => now - t < 10_000);
+    if (me.controls.length >= 20) return;
+    me.controls.push(now);
+    ws.serializeAttachment(me);
+    const out = { t: "control", from: { id: me.id, name: me.name, avatar: me.avatar }, cmd };
     for (const p of this.people()) {
       if (p.me.host) send(p.ws, out);
     }

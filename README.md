@@ -158,8 +158,9 @@ sounds as good as your account allows.
   artwork too, found online, since Discord shows only pictures on the web.
 - **Listen together**: start a session and friends hear what you play, in
   step, from the "Listen along" button on your Discord profile or an invite
-  link. They can add songs to your queue (each marked with who added it)
-  and chat. Each listener's app plays the songs from YouTube itself; a
+  link. They can add songs to your queue (each marked with who added it),
+  control playback as far as you let them, and chat. Each listener's app
+  plays the songs from YouTube itself; a
   small relay (relay/) passes along what plays and the chat.
 - **Last.fm**: scrobbling and now playing, and in the player bar how many
   times you've played the song and the artist; on an artist's page, how

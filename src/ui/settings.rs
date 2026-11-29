@@ -364,7 +364,11 @@ fn updates(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
             app.actions.push(action);
         }
         divider(ui);
-        toggle_row(ui, "Check for updates automatically", "Nothing downloads until you choose Update.", &mut draft.check_updates);
+        toggle_row(ui, "Check for updates automatically", "", &mut draft.check_updates);
+        if draft.check_updates {
+            divider(ui);
+            toggle_row(ui, "Install updates automatically", "", &mut draft.auto_install);
+        }
     });
 }
 
@@ -763,6 +767,8 @@ fn appearance(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
                     .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
             );
         });
+        divider(ui);
+        toggle_row(ui, "Scale with the window on large screens", "", &mut draft.scale_with_window);
         divider(ui);
         row(ui, "Language", "Such as en, de, ja.", 120.0, |ui| {
             ui.add(egui::TextEdit::singleline(&mut draft.language).desired_width(90.0).hint_text("en"));
