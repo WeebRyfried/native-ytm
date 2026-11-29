@@ -208,6 +208,8 @@ fn equalizer(ui: &mut Ui, draft: &mut Settings) {
         }
     });
     ui.add_space(12.0);
+    eq_curve(ui, &draft.eq_gains);
+    ui.add_space(10.0);
     let mut changed = false;
     let column = ((ui.available_width() - 8.0) / BANDS.len() as f32).max(36.0);
     ui.horizontal(|ui| {
@@ -239,6 +241,55 @@ fn equalizer(ui: &mut Ui, draft: &mut Settings) {
         draft.eq_preset = "Custom".into();
     }
     ui.add_space(10.0);
+}
+
+/// What the bands make of the sound, as a curve: the filters' combined
+/// response from 20 Hz to 20 kHz (on a log scale, as heard), with 0 dB and
+/// a mark at each band's centre.
+fn eq_curve(ui: &mut Ui, gains: &[f32; 10]) {
+    use crate::player::eq::{BANDS, RANGE, response_db};
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 120.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::same(8), theme::surface());
+    let inner = rect.shrink2(vec2(12.0, 10.0));
+    let (lo, hi) = (20f32.ln(), 20_000f32.ln());
+    // ±6 dB, or the whole ±12 once a band goes past 6: a gentle curve
+    // still reads as one.
+    let scale = if gains.iter().any(|g| g.abs() > RANGE / 2.0) { RANGE } else { RANGE / 2.0 };
+    let x_of = |freq: f32| inner.left() + (freq.ln() - lo) / (hi - lo) * inner.width();
+    let y_of = |db: f32| inner.center().y - (db / scale).clamp(-1.0, 1.0) * inner.height() / 2.0;
+    // 0 dB, and halfway either way, faint.
+    painter.hline(inner.x_range(), y_of(0.0), Stroke::new(1.0, theme::divider()));
+    for db in [-scale / 2.0, scale / 2.0] {
+        painter.hline(inner.x_range(), y_of(db), Stroke::new(1.0, theme::divider().gamma_multiply(0.45)));
+    }
+    let points: Vec<egui::Pos2> = (0..=160)
+        .map(|i| {
+            let freq = (lo + (hi - lo) * i as f32 / 160.0).exp();
+            pos2(x_of(freq), y_of(response_db(gains, freq, 48_000)))
+        })
+        .collect();
+    // The area between the curve and 0 dB, softly, then the curve.
+    let zero = y_of(0.0);
+    let fill = theme::accent().gamma_multiply(0.18);
+    let mut mesh = egui::Mesh::default();
+    for (i, p) in points.iter().enumerate() {
+        mesh.colored_vertex(*p, fill);
+        mesh.colored_vertex(pos2(p.x, zero), fill);
+        if i > 0 {
+            let k = (i as u32) * 2;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    painter.add(egui::Shape::line(points, Stroke::new(2.0, theme::accent())));
+    for (band, freq) in BANDS.iter().enumerate() {
+        let at = pos2(x_of(*freq), y_of(response_db(gains, *freq, 48_000)));
+        let lifted = gains[band].abs() >= 0.05;
+        painter.circle_filled(at, if lifted { 3.5 } else { 2.5 }, if lifted { theme::text() } else { theme::text_faint() });
+    }
 }
 
 /// The folders of the person's own music.
@@ -768,7 +819,16 @@ fn appearance(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
             );
         });
         divider(ui);
-        toggle_row(ui, "Scale with the window on large screens", "", &mut draft.scale_with_window);
+        // How the interface sizes on a large screen: in proportion to the
+        // window (0.5.2 on), or the size alone, as before.
+        row(ui, "Interface scaling", "", 260.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (label, on) in [("Classic", false), ("With the window", true)] {
+                if widgets::chip(ui, label, draft.scale_with_window == on).clicked() {
+                    draft.scale_with_window = on;
+                }
+            }
+        });
         divider(ui);
         row(ui, "Language", "Such as en, de, ja.", 120.0, |ui| {
             ui.add(egui::TextEdit::singleline(&mut draft.language).desired_width(90.0).hint_text("en"));

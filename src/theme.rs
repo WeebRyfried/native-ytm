@@ -326,6 +326,7 @@ pub const CARD: f32 = 176.0;
 /// A repaint after `delay`, really: egui takes a predicted frame off every
 /// delay asked for, which would make a "33 ms" animation run at 60 frames
 /// a second and a "16 ms" one at the screen's full rate.
+#[track_caller]
 pub fn repaint_in(ctx: &egui::Context, delay: std::time::Duration) {
     let frame = ctx.input(|i| i.predicted_dt);
     ctx.request_repaint_after(delay + std::time::Duration::from_secs_f32(frame.max(0.0)));
@@ -334,6 +335,7 @@ pub fn repaint_in(ctx: &egui::Context, delay: std::time::Duration) {
 /// The next frame of an animation the app drives itself, at 60 frames a
 /// second at most: smooth, and on a 144 Hz screen less than half the
 /// frames of an immediate repaint. Input still repaints at once.
+#[track_caller]
 pub fn next_frame(ctx: &egui::Context) {
     repaint_in(ctx, std::time::Duration::from_micros(16_667));
 }

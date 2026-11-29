@@ -65,6 +65,9 @@ enum WatchPurpose {
     Lyrics { track: Track },
     /// A whole playlist's songs, to download.
     Offline { title: String },
+    /// An album's or playlist's songs, to play next or add to the queue
+    /// (while listening along, the host's).
+    Queue { title: String, next: bool },
 }
 
 /// Songs being downloaded for offline listening, one at a time.
@@ -1310,6 +1313,18 @@ impl App {
                         }
                         return;
                     }
+                    Some(WatchPurpose::Queue { title, next }) => {
+                        match result {
+                            Ok(tracks) if !tracks.is_empty() => {
+                                self.apply(if next { Action::PlayNext(tracks) } else { Action::AddToQueue(tracks) });
+                            }
+                            Ok(_) => self.toast(format!("{title} has no songs"), ToastKind::Info),
+                            Err(error) => {
+                                self.toast(format!("Could not get the songs of {title}: {error}"), ToastKind::Error)
+                            }
+                        }
+                        return;
+                    }
                     _ => return,
                 };
                 if self.pending_queue == Some(seq) {
@@ -1586,7 +1601,7 @@ impl App {
                     }
                 }
             }
-            WatchPurpose::Offline { .. } => {}
+            WatchPurpose::Offline { .. } | WatchPurpose::Queue { .. } => {}
             WatchPurpose::Lyrics { track } => {
                 let browse_id = result.ok().and_then(|watch| watch.lyrics_id);
                 let query = self.lyrics_query(&track);
@@ -3463,6 +3478,11 @@ impl App {
                         title,
                     },
                 );
+                self.backend.send(Request::PlaylistTracks { seq, playlist_id });
+            }
+            Action::QueuePlaylist { playlist_id, title, next } => {
+                let seq = self.next_seq();
+                self.watch_purposes.insert(seq, WatchPurpose::Queue { title, next });
                 self.backend.send(Request::PlaylistTracks { seq, playlist_id });
             }
             Action::PlayNext(tracks) => {

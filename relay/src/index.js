@@ -260,7 +260,8 @@ export class Room extends DurableObject {
     }
     const now = Date.now();
     me.adds = (me.adds || []).filter((t) => now - t < 10_000);
-    if (me.adds.length >= 10) {
+    // An album at a time, no more.
+    if (me.adds.length >= 30) {
       return send(ws, { t: "error", text: "Slow down a little" });
     }
     me.adds.push(now);

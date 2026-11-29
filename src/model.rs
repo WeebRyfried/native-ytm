@@ -200,6 +200,12 @@ pub enum Action {
     },
     /// Play one song, followed by its radio.
     PlayTrack(Track),
+    /// An album's or playlist's songs, next or at the end of the queue.
+    QueuePlaylist {
+        playlist_id: String,
+        title: String,
+        next: bool,
+    },
     /// Find a song on YouTube Music by its names and play it, with its
     /// radio: only one by the artist, when given.
     PlaySong {

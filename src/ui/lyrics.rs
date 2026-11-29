@@ -1022,17 +1022,19 @@ fn synced(app: &mut App, ui: &mut Ui, video_id: &str, lyrics: &Lyrics, all: &[&L
         view.to = f32::NAN;
         ui.data_mut(|d| d.insert_temp(id, view));
     }
+    // At most 60 frames a second while the window is the one in use, 30
+    // while it only shows: each frame redraws the whole window.
+    let fastest = if ui.ctx().input(|i| i.viewport().focused) == Some(false) { 1.0 / 30.0 } else { 1.0 / 60.0 };
     if playing && lighting {
-        // A line lighting or going out: every frame, at no more than 60 a
-        // second.
-        theme::next_frame(ui.ctx());
+        // A line lighting or going out: every frame.
+        theme::repaint_in(ui.ctx(), std::time::Duration::from_secs_f64(fastest));
     } else if playing {
-        // Otherwise only as the sweep moves (a frame a pixel, at no more
-        // than 60 a second), and for the next line.
+        // Otherwise only as the sweep moves (a frame a pixel), and for the
+        // next line.
         let next = lines.iter().find(|l| l.time > position).map_or(f64::INFINITY, |l| l.time - position);
         let wait = sweep.min(next);
         if wait.is_finite() {
-            theme::repaint_in(ui.ctx(), std::time::Duration::from_secs_f64(wait.max(1.0 / 60.0)));
+            theme::repaint_in(ui.ctx(), std::time::Duration::from_secs_f64(wait.max(fastest)));
         }
     }
 }

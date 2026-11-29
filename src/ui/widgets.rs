@@ -1004,6 +1004,12 @@ pub fn item_menu(ui: &mut Ui, cx: &mut Cx<'_>, item: &Item) {
         if entry(ui, Icon::Play, "Play") {
             play_item(cx, item);
         }
+        if entry(ui, Icon::PlayNext, "Play next") {
+            cx.push(Action::QueuePlaylist { playlist_id: playlist_id.clone(), title: item.title.clone(), next: true });
+        }
+        if entry(ui, Icon::AddToQueue, "Add to queue") {
+            cx.push(Action::QueuePlaylist { playlist_id: playlist_id.clone(), title: item.title.clone(), next: false });
+        }
         if entry(ui, Icon::Shuffle, "Shuffle play") {
             cx.push(Action::PlayPlaylist {
                 playlist_id: playlist_id.clone(),

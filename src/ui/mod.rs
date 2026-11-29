@@ -13,6 +13,7 @@ mod settings;
 mod side_panel;
 mod sidebar;
 mod stats;
+pub mod timing;
 mod titlebar;
 mod together;
 mod topbar;
@@ -57,7 +58,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let fullscreen = app.fullscreen;
     let open = ctx.animate_bool_with_time(egui::Id::new("full-view-open"), app.full_view, 0.22);
     if theme::washed() && !fullscreen {
-        wash(app, ui, open);
+        timing::span("wash", || wash(app, ui, open));
     } else if !fullscreen && open > 0.0 {
         under_title_bar(app, ui, open);
     }
@@ -67,13 +68,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(titlebar::fill(theme::ease_out(open))))
-            .show(ui, |ui| titlebar::show(app, ui));
+            .show(ui, |ui| timing::span("titlebar", || titlebar::show(app, ui)));
         egui::Panel::bottom("player")
             .exact_size(theme::PLAYER_HEIGHT)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(if theme::washed() { theme::player().gamma_multiply(0.55) } else { theme::player() }))
-            .show(ui, |ui| player_bar::show(app, ui));
+            .show(ui, |ui| timing::span("player bar", || player_bar::show(app, ui)));
     }
     // The full view fades in over the window and rises into place, and
     // fades out the same way. Fully open, the window beneath is not drawn.
@@ -214,7 +215,7 @@ fn windowed(app: &mut App, ui: &mut egui::Ui) {
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::panel(theme::sidebar())).inner_margin(Margin::symmetric(12, 0)))
-            .show(ui, |ui| sidebar::show(app, ui));
+            .show(ui, |ui| timing::span("sidebar", || sidebar::show(app, ui)));
     }
     if app.settings.side_panel {
         egui::Panel::right("side-panel")
@@ -227,15 +228,15 @@ fn windowed(app: &mut App, ui: &mut egui::Ui) {
                     .fill(theme::panel(theme::sidebar()))
                     .inner_margin(Margin::symmetric(12, 12)),
             )
-            .show(ui, |ui| side_panel::show(app, ui));
+            .show(ui, |ui| timing::span("side panel", || side_panel::show(app, ui)));
     }
     // No fill: the window is cleared to the same colour, and a fill would
     // be one more layer over most of the window, every frame.
     egui::CentralPanel::default()
         .frame(Frame::new())
         .show(ui, |ui| {
-            topbar::show(app, ui);
-            pages::show(app, ui);
+            timing::span("topbar", || topbar::show(app, ui));
+            timing::span("page", || pages::show(app, ui));
         });
 }
 

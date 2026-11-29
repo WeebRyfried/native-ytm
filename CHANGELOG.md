@@ -4,6 +4,15 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.4 — 29 November 2026
+
+Albums into the queue, the equalizer's curve, classic scaling, and lighter playback in the background.
+
+- **Play next and Add to queue for albums and playlists.** Their cards and menus (a search's top result too) now have both; while listening along, the songs go to the host's queue, in order, a whole album at a time.
+- **The equalizer's curve.** Above its sliders, what the bands do to the sound, from the deepest bass to the highest treble.
+- **Classic scaling.** Settings, Window: Interface scaling, with the window (as since 0.5.2) or Classic, the size alone, as before.
+- **Lighter while you work in another window.** With the window showing but not the one in use, the visualiser moves 20 times a second rather than 30, and lyrics light at up to 30 frames rather than 60: playing with the visualiser costs about half the processor it did there. In front, nothing changes.
+
 ## 0.5.3 — 29 November 2026
 
 Crossfades in Listen together, a shared queue that keeps its order, and sharp video artwork.

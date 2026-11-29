@@ -370,6 +370,9 @@ fn dev_route(app: &mut App) {
             "together" => Action::ShowSidePanel(SideTab::Together),
             "host" => Action::TogetherStart,
             "join" => Action::TogetherJoin(arg.to_owned()),
+            // An album's or playlist's songs, as its menu's Play next and
+            // Add to queue do (by its playlist id).
+            "queuenext" | "queueadd" => Action::QueuePlaylist { playlist_id: arg.to_owned(), title: "the album".into(), next: kind == "queuenext" },
             "signin" => Action::OpenSignIn,
             "full" => Action::ToggleFullView,
             "play" => Action::PlayWatch { video_id: Some(arg.to_owned()), playlist_id: None, params: None, title: None },
@@ -427,6 +430,7 @@ impl eframe::App for Window {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let _timed = ui::timing::Guard::new("logic total");
         self.app.out_of_sight = ctx.input(|i| i.viewport().minimized == Some(true));
         self.app.window_focused = !self.app.out_of_sight && ctx.input(|i| i.viewport().focused == Some(true));
         self.app.background();
@@ -596,7 +600,13 @@ impl eframe::App for Window {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        ui::show(&mut self.app, ui);
+        if std::env::var_os("NATIVE_YTM_REPAINT_CAUSES").is_some() {
+            let causes = ui.ctx().repaint_causes();
+            if !causes.is_empty() {
+                log::info!("repaint causes: {:?}", causes.iter().map(|c| format!("{}:{}", c.file, c.line)).collect::<Vec<_>>());
+            }
+        }
+        ui::timing::span("ui total", || ui::show(&mut self.app, ui));
         let actions = std::mem::take(&mut self.app.actions);
         for action in actions {
             self.app.apply(action);

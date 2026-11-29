@@ -543,10 +543,16 @@ impl App {
             self.toast(format!("{host} controls the queue"), ToastKind::Info);
             return;
         }
-        let mut sent = 0;
-        for track in tracks.iter().filter(|t| protocol::valid_video_id(&t.video_id) && !t.is_local()).take(10) {
+        // An album at a time (the relay takes 30 adds in 10 s). The host
+        // puts each "play next" song straight after the one playing, so
+        // they go last to first to end up in order.
+        let mut songs: Vec<&Track> = tracks.iter().filter(|t| protocol::valid_video_id(&t.video_id) && !t.is_local()).take(30).collect();
+        if next {
+            songs.reverse();
+        }
+        let sent = songs.len();
+        for track in songs {
             session.send(Out::Add { track: shareable(track.clone()), next });
-            sent += 1;
         }
         let words = match (sent, next) {
             (0, _) => "Songs from this PC can't be added",

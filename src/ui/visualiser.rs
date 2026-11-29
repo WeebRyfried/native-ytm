@@ -30,22 +30,26 @@ pub fn paint(app: &mut App, ui: &Ui, painter: &Painter, bar: Rect) {
         Mode::Mirror => (width / 32.0).round().clamp(14.0, 56.0),
         Mode::Aurora => (width / 34.0).round().clamp(14.0, 48.0),
     } as usize;
-    // Moved on thirty times a second, however many frames there are (a
-    // pointer moving draws more): between, the same picture, which need not
-    // be painted again.
+    // Moved on thirty times a second while the window is the one in use,
+    // twenty while it only shows (beside another, on a second screen),
+    // however many frames there are (a pointer moving draws more): between,
+    // the same picture, which need not be painted again. Each frame redraws
+    // the whole window, and the graphics driver's own threads work for
+    // every one presented: about 3 ms of the processor in all, so the
+    // visualiser is most of what the app costs while it plays.
+    let focused = ctx.input(|i| i.viewport().focused) != Some(false);
+    let rate = if focused { 30.0 } else { 20.0 };
     let now = ctx.input(|i| i.time);
     let stepped = egui::Id::new("visualiser-stepped");
     let last: f64 = ctx.data(|d| d.get_temp(stepped)).unwrap_or(f64::NEG_INFINITY);
-    let moving = if now - last >= 0.95 / 30.0 {
+    let moving = if now - last >= 0.95 / rate {
         ctx.data_mut(|d| d.insert_temp(stepped, now));
         app.analyser.update(app.player.scope(), bands, live, (now - last).min(0.1) as f32, app.settings.visualiser_focus)
     } else {
         app.analyser.peaks().iter().any(|p| *p > 0.002)
     };
-    // Thirty frames a second: smooth enough for motion this soft, and each
-    // frame redraws the whole window, so half the work of sixty.
     if shown > 0.0 || moving {
-        theme::repaint_in(ctx, std::time::Duration::from_micros(33_333));
+        theme::repaint_in(ctx, std::time::Duration::from_secs_f64(1.0 / rate));
     }
     if shown <= 0.0 || !moving {
         return;
