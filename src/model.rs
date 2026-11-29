@@ -404,6 +404,9 @@ pub enum Action {
     TogetherAutoJoin(bool),
     /// The host: what listeners may do.
     TogetherPerms(crate::together::protocol::Perms),
+    /// A listener moves a song in the host's queue (by its entry id there)
+    /// to just before another (none: after the last shown).
+    TogetherMove(u64, Option<u64>),
 }
 
 impl Action {

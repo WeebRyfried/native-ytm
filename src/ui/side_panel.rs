@@ -130,23 +130,59 @@ fn shared_queue(app: &mut App, ui: &mut Ui) {
     let may = app.together.session.as_ref().is_some_and(|s| s.perms.queue);
     ui.label(RichText::new(format!("{host}'s queue")).font(theme::semibold(15.0)).color(theme::text()));
     ui.add_space(8.0);
+    // Allowed, a drag reorders the host's queue, as it does one's own.
+    let drag_id = egui::Id::new("shared-queue-drag");
+    let dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id));
+    let mut started: Option<usize> = None;
+    let mut drop_at: Option<usize> = None;
     let mut cx = app.cx();
     egui::ScrollArea::vertical()
         .id_salt("shared-queue")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for item in &items {
+            for (index, item) in items.iter().enumerate() {
                 let place = if may && item.uid != 0 { RowPlace::Queue(item.uid) } else { RowPlace::List };
                 let row = widgets::track_row_by(ui, &mut cx, &item.track, None, place, false, item.added_by.as_deref());
-                if may && item.uid != 0 && !item.current && (row.play || row.response.clicked()) {
+                let response = &row.response;
+                if may && item.uid != 0 && !item.current && (row.play || response.clicked()) {
                     cx.push(Action::PlayQueueEntry(item.uid));
                 }
+                if may && item.uid != 0 && !item.current && response.drag_started() {
+                    started = Some(index);
+                }
+                if dragging.is_some()
+                    && let Some(pointer) = ui.ctx().pointer_interact_pos()
+                    && response.rect.contains(pointer)
+                {
+                    let above = pointer.y < response.rect.center().y;
+                    let y = if above { response.rect.top() } else { response.rect.bottom() };
+                    ui.painter().hline(response.rect.x_range(), y, Stroke::new(2.0, theme::accent()));
+                    drop_at = Some(if above { index } else { index + 1 });
+                }
                 if item.current {
-                    let rect = row.response.rect;
+                    let rect = response.rect;
                     let bar = Rect::from_min_size(rect.left_top(), vec2(3.0, rect.height()));
                     ui.painter().rect_filled(bar, CornerRadius::same(1), theme::accent());
                 }
             }
         });
+    if let Some(index) = started {
+        ui.data_mut(|d| d.insert_temp(drag_id, index));
+    }
+    if let Some(from) = dragging {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if ui.input(|i| i.pointer.any_released()) {
+            ui.data_mut(|d| d.remove::<usize>(drag_id));
+            // Not onto itself, nor above the song playing.
+            if let Some(to) = drop_at
+                && to != from
+                && to != from + 1
+                && !items.get(to).is_some_and(|i| i.current)
+                && let Some(item) = items.get(from)
+            {
+                app.actions.push(Action::TogetherMove(item.uid, items.get(to).map(|i| i.uid)));
+            }
+        }
+    }
 }

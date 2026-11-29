@@ -109,7 +109,8 @@ impl Images {
         let px = snap(px);
         let key = sized_key(url, px);
         let source = if url.starts_with("file:") { url.to_owned() } else { key.clone() };
-        self.entry(key, source, px, Make::Texture)
+        let fallback = fallback_for(url, &source, px);
+        self.entry(key, source, px, Make::Texture, fallback)
     }
 
     /// The artwork at `px`, or while that loads, a smaller size already
@@ -147,17 +148,17 @@ impl Images {
         if matches!(self.entries.get(&key), Some(Entry::Ready { .. })) {
             self.entries.remove(&key);
         }
-        self.entry(key, source, 128, Make::Blurred);
+        self.entry(key, source, 128, Make::Blurred, None);
         None
     }
 
     /// The artwork blurred to a wash of its colours, for a backdrop.
     pub fn backdrop(&mut self, url: &str) -> Option<TextureHandle> {
         let source = sized_thumbnail(url, 128);
-        self.entry(format!("backdrop:{source}"), source, 128, Make::Blurred)
+        self.entry(format!("backdrop:{source}"), source, 128, Make::Blurred, None)
     }
 
-    fn entry(&mut self, key: String, source: String, px: u32, make: Make) -> Option<TextureHandle> {
+    fn entry(&mut self, key: String, source: String, px: u32, make: Make, fallback: Option<String>) -> Option<TextureHandle> {
         match self.entries.get_mut(&key) {
             Some(Entry::Ready { texture, used, .. }) => {
                 *used = Instant::now();
@@ -172,7 +173,7 @@ impl Images {
             }
             None => {
                 self.entries.insert(key.clone(), Entry::Loading);
-                self.fetch(key, source, px, make);
+                self.fetch(key, source, px, make, fallback);
                 None
             }
         }
@@ -186,7 +187,8 @@ impl Images {
             return Some(PathBuf::from(path));
         }
         let px = snap(px);
-        let source = sized_thumbnail(url, px);
+        let source = sized_source(url, px);
+        let fallback = fallback_for(url, &source, px);
         if let Some(Entry::Ready { file, .. }) = self.entries.get(&source) {
             return Some(file.clone());
         }
@@ -207,7 +209,7 @@ impl Images {
                     return Some(path);
                 }
                 self.entries.insert(key.clone(), Entry::Loading);
-                self.fetch(key, source, px, Make::FileOnly);
+                self.fetch(key, source, px, Make::FileOnly, fallback);
                 None
             }
         }
@@ -218,7 +220,8 @@ impl Images {
         self.dir.join(format!("{:016x}.img", fnv(source)))
     }
 
-    fn fetch(&self, key: String, source: String, px: u32, make: Make) {
+    /// Fetches `source` (or reads it from disk); should that fail, `fallback`.
+    fn fetch(&self, key: String, source: String, px: u32, make: Make, fallback: Option<String>) {
         let tx = self.tx.clone();
         let http = self.http.clone();
         let path = self.path_of(&source);
@@ -238,7 +241,9 @@ impl Images {
                         // Google makes a size it has not made before on the
                         // spot, and a large one can time out or fail: then
                         // the size YouTube Music itself shows, always ready.
-                        let usual = usual_size(&source, px);
+                        // A video's full frame may not be there either: then
+                        // the picture the listing gave.
+                        let usual = fallback;
                         let wait = if usual.is_some() { Duration::from_secs(6) } else { Duration::from_secs(20) };
                         match download(&http, &source, wait).await {
                             Some(bytes) => {
@@ -247,7 +252,7 @@ impl Images {
                             }
                             None => match usual {
                                 Some(usual) => {
-                                    log::info!("artwork at {px} px failed; using YouTube Music's own size");
+                                    log::info!("artwork at {px} px failed; using the size the listing gave");
                                     download(&http, &usual, Duration::from_secs(20)).await
                                 }
                                 None => None,
@@ -348,14 +353,42 @@ enum Make {
 /// The key of artwork at a size. A picture on this PC has one file for
 /// every size, so the size goes in its key.
 fn sized_key(url: &str, px: u32) -> String {
-    if url.starts_with("file:") { format!("{url}#{px}") } else { sized_thumbnail(url, px) }
+    if url.starts_with("file:") { format!("{url}#{px}") } else { sized_source(url, px) }
 }
 
-/// For Google's artwork wanted larger than YouTube Music shows it (544 px),
-/// that size, to fall back on.
-fn usual_size(source: &str, px: u32) -> Option<String> {
+/// The address of artwork at about `px`: Google's at that size, and a
+/// video's (i.ytimg.com) as its full 1280 by 720 frame once it shows larger
+/// than a small icon. Listings give videos' thumbnails cut down (a 16:9
+/// picture a few hundred pixels wide, sized by its `sqp`), which went
+/// blurry in the bar's artwork and the full player.
+fn sized_source(url: &str, px: u32) -> String {
+    let sized = sized_thumbnail(url, px);
+    if px > 160 && let Some(full) = video_frame(&sized) {
+        return full;
+    }
+    sized
+}
+
+/// `https://i.ytimg.com/vi/<id>/…` (or `vi_webp`) → its full frame.
+fn video_frame(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://i.ytimg.com/vi/").or_else(|| url.strip_prefix("https://i.ytimg.com/vi_webp/"))?;
+    let id = rest.split('/').next()?;
+    let valid = id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    valid.then(|| format!("https://i.ytimg.com/vi/{id}/hq720.jpg"))
+}
+
+/// What to fetch should `source` fail: for Google's artwork wanted larger
+/// than YouTube Music shows it (544 px), that size; for a video's full
+/// frame, the picture the listing gave.
+fn fallback_for(original: &str, source: &str, px: u32) -> Option<String> {
+    if original.starts_with("file:") {
+        return None;
+    }
     let google = source.contains("googleusercontent.com") || source.contains("ggpht.com");
-    (google && px > USUAL).then(|| sized_thumbnail(source, USUAL)).filter(|usual| usual != source)
+    if google {
+        return (px > USUAL).then(|| sized_thumbnail(source, USUAL)).filter(|usual| usual != source);
+    }
+    (source != original).then(|| original.to_owned())
 }
 
 async fn download(http: &reqwest::Client, url: &str, wait: Duration) -> Option<Vec<u8>> {
@@ -493,5 +526,23 @@ mod size_tests {
         assert_eq!(snap(544), 544);
         assert_eq!(snap(800), 1200);
         assert_eq!(snap(4000), 1200);
+    }
+}
+
+#[cfg(test)]
+mod video_frame_tests {
+    use super::*;
+
+    #[test]
+    fn videos_get_their_full_frame_when_shown_large() {
+        let listed = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=-oaymwEKCNUGEN8DIABIWg&rs=AMzJL3n";
+        assert_eq!(sized_source(listed, 512), "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg");
+        assert_eq!(sized_source("https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/mqdefault.webp", 512), "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg");
+        // Small, the listing's own is plenty.
+        assert_eq!(sized_source(listed, 96), listed);
+        // And it is what to fall back on.
+        assert_eq!(fallback_for(listed, &sized_source(listed, 512), 512).as_deref(), Some(listed));
+        // Not a video's: untouched.
+        assert_eq!(video_frame("https://lh3.googleusercontent.com/abc=w120-h120"), None);
     }
 }

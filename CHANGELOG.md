@@ -4,6 +4,15 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.3 — 29 November 2026
+
+Crossfades in Listen together, a shared queue that keeps its order, and sharp video artwork.
+
+- **Crossfades when listening along.** Listeners' apps now fade from song to song with the host, at the same moment, using the host's crossfade (or gap) rather than their own. They used to cut to the next song with a short gap.
+- **Reordering the shared queue.** A listener allowed to edit the queue can drag songs in the host's Up Next, and the new order reaches everyone.
+- **Sharp artwork for videos.** Songs that are videos showed a cut-down thumbnail, blurry in the player bar and the full player; their artwork now comes at full resolution.
+- **Smart crossfade on by default.** Songs fade into one another where they go quiet, to begin with. Settings already saved keep their choice.
+
 ## 0.5.2 — 29 November 2026
 
 What listeners may do, a bigger look on big screens, and updates that install themselves.

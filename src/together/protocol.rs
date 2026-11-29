@@ -21,7 +21,9 @@ pub enum Out {
     },
     /// What plays, from the host: the song, where it is, and whether it is
     /// moving. The relay stamps it with its own clock.
-    State { track: Option<Track>, pos: f64, playing: bool },
+    /// `fade`: the host's crossfade into the next song, and `gap`: its
+    /// pause between songs, in seconds, for listeners' players to match.
+    State { track: Option<Track>, pos: f64, playing: bool, fade: f64, gap: f64 },
     /// The host's Up Next, for everyone to see.
     Queue { items: Vec<QueueItem> },
     /// A listener's song for the host's queue: next, or at the end.
@@ -106,6 +108,12 @@ pub struct State {
     pub playing: bool,
     /// The relay's clock when it had this, in Unix milliseconds.
     pub at: i64,
+    /// The host's crossfade and gap between songs, in seconds (none from
+    /// an app or relay before 0.5.3).
+    #[serde(default)]
+    pub fade: Option<f64>,
+    #[serde(default)]
+    pub gap: Option<f64>,
 }
 
 /// What the host lets listeners do.
@@ -144,6 +152,8 @@ pub enum Control {
     /// A song in the host's queue, by its entry id there.
     Play { uid: u64 },
     Remove { uid: u64 },
+    /// A song moved to just before another (none: after the last shown).
+    Move { uid: u64, before: Option<u64> },
 }
 
 impl Control {
@@ -151,7 +161,7 @@ impl Control {
     pub fn allowed(self, perms: Perms) -> bool {
         match self {
             Control::PlayPause | Control::Next | Control::Previous | Control::Seek { .. } => perms.playback,
-            Control::Play { .. } | Control::Remove { .. } => perms.queue,
+            Control::Play { .. } | Control::Remove { .. } | Control::Move { .. } => perms.queue,
         }
     }
 }

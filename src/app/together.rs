@@ -148,6 +148,7 @@ impl App {
                 let listening = self.together.listening();
                 self.together.leave();
                 self.added_by.clear();
+                self.restore_transitions();
                 if listening {
                     self.player.pause();
                     self.want_play = false;
@@ -179,6 +180,18 @@ impl App {
             Action::TogetherAutoJoin(on) => {
                 self.settings.together_auto_join = on;
                 self.save_settings();
+            }
+            Action::TogetherMove(uid, before) => {
+                let allowed = self.together.session.as_ref().filter(|s| !s.hosting).map(|s| (s.perms.queue, s.host_name()));
+                match allowed {
+                    Some((true, _)) => {
+                        if let Some(session) = &self.together.session {
+                            session.send(Out::Control { cmd: protocol::Control::Move { uid, before } });
+                        }
+                    }
+                    Some((false, host)) => self.toast(format!("{host} controls the queue"), ToastKind::Info),
+                    None => {}
+                }
             }
             Action::TogetherPerms(perms) => {
                 if let Some(session) = self.together.session.as_mut().filter(|s| s.hosting) {
@@ -229,6 +242,7 @@ impl App {
                 Happened::Control { name, cmd } => self.control_from(&name, cmd),
                 Happened::Ended(words) => {
                     self.added_by.clear();
+                    self.restore_transitions();
                     self.toast(words, ToastKind::Info);
                     if was_listening {
                         self.player.pause();
@@ -267,6 +281,11 @@ impl App {
     fn together_publish(&mut self, fresh: bool) {
         let track = self.current().cloned();
         let status = self.player.status();
+        // Mid-crossfade the player is already on the next song while the
+        // app still names the last: no position to tell until it catches up.
+        if self.preload.is_some_and(|(token, _)| token == status.token) {
+            return;
+        }
         // A song still loading is not moving yet: listeners wait with it.
         let playing = track.is_some()
             && status.token == self.current_token
@@ -289,7 +308,8 @@ impl App {
         }
         let shared = track.map(shareable);
         if let Some(session) = &self.together.session {
-            session.send(Out::State { track: shared, pos, playing });
+            let (fade, gap) = self.settings.transitions();
+            session.send(Out::State { track: shared, pos, playing, fade: fade.as_secs_f64(), gap: gap.as_secs_f64() });
         }
         self.together_sent = Some((id, playing, pos, Instant::now()));
     }
@@ -305,6 +325,16 @@ impl App {
         };
         let target = session.host_position().unwrap_or(state.pos).max(0.0);
         let host = session.host_name();
+        let host_next = host_next(&session.queue);
+        // The host's crossfade and gap between songs, for this player.
+        if let (Some(fade), Some(gap)) = (state.fade, state.gap) {
+            let wanted = (Duration::from_secs_f64(fade.clamp(0.0, 12.0)), Duration::from_secs_f64(gap.clamp(0.0, 5.0)));
+            if self.together_fade != Some(wanted) {
+                self.player.set_transitions(wanted.0, wanted.1);
+                self.together_fade = Some(wanted);
+            }
+        }
+        let fade = state.fade.unwrap_or(0.0);
         let Some(track) = state.track.clone().filter(|t| protocol::valid_video_id(&t.video_id)) else {
             // Nothing playing, or a song from the host's PC.
             if self.playing() {
@@ -315,6 +345,28 @@ impl App {
             return;
         };
         if self.current().is_none_or(|t| t.video_id != track.video_id) {
+            // Crossfading, this player and the host's move to the next song
+            // a moment apart: neither is restarted for the other. Faded in
+            // first, wait for the host to follow.
+            if self.together_left.as_ref().is_some_and(|(id, at)| *id == track.video_id && at.elapsed() < Duration::from_secs_f64(fade + 8.0)) {
+                self.together_report(Status::Synced);
+                return;
+            }
+            // The host faded in first: this player is about to, into the
+            // same song.
+            let status = self.player.status();
+            let next_is_it = self
+                .queue
+                .next_index(Repeat::Off, false)
+                .and_then(|i| self.queue.entries.get(i))
+                .is_some_and(|e| e.track.video_id == track.video_id);
+            let near_end = status
+                .duration
+                .is_some_and(|d| self.player.position().as_secs_f64() >= d.as_secs_f64() - fade - 3.0);
+            if fade > 0.0 && next_is_it && self.preload.is_some() && status.state == PlayState::Playing && near_end {
+                self.together_report(Status::Synced);
+                return;
+            }
             self.pending_queue = None;
             self.queue.replace(vec![track], 0, Source { title: Some(format!("Listening along with {host}")), ..Source::default() });
             // A song takes a moment to start: begin a little ahead, and
@@ -324,6 +376,16 @@ impl App {
             self.together_resync = Instant::now();
             self.together_report(Status::Loading);
             return;
+        }
+        // The host's next song queued here too, so this player preloads it
+        // and fades into it as the host's does.
+        let mine = self.queue.next_index(Repeat::Off, false).and_then(|i| self.queue.entries.get(i)).map(|e| e.track.video_id.clone());
+        if mine != host_next.as_ref().map(|t| t.video_id.clone()) {
+            self.queue.clear_upcoming();
+            if let Some(next) = host_next {
+                self.queue.append(vec![next]);
+            }
+            self.queue_changed();
         }
         let status = self.player.status();
         if status.token != self.current_token || status.state == PlayState::Loading {
@@ -448,6 +510,24 @@ impl App {
             protocol::Control::Seek { to } => Action::Seek(to),
             protocol::Control::Play { uid } => Action::PlayQueueEntry(uid),
             protocol::Control::Remove { uid } => Action::RemoveFromQueue(uid),
+            protocol::Control::Move { uid, before } => {
+                // To just before another song, or after the last one shown.
+                let Some(from) = self.queue.index_of(uid) else {
+                    return;
+                };
+                let to = match before {
+                    Some(before) => match self.queue.index_of(before) {
+                        Some(at) => at,
+                        None => return,
+                    },
+                    None => self.queue.entries.len(),
+                };
+                let to = if to > from { to - 1 } else { to };
+                if to == from {
+                    return;
+                }
+                Action::MoveInQueue(from, to)
+            }
         };
         self.apply(action);
     }
@@ -531,6 +611,15 @@ impl App {
         }
     }
 
+    /// Back to this app's own crossfade and gap, after listening along.
+    fn restore_transitions(&mut self) {
+        if self.together_fade.take().is_some() {
+            let (crossfade, gap) = self.settings.transitions();
+            self.player.set_transitions(crossfade, gap);
+        }
+        self.together_left = None;
+    }
+
     fn together_report(&mut self, status: Status) {
         if self.together_status != Some(status) {
             log::info!("Listen together: {status:?} (player {:?})", self.player.status().state);
@@ -553,6 +642,13 @@ impl App {
         let size = session.peers.len().max(1) as u32;
         (url, Some((session.room.clone(), size, session.most.max(size))))
     }
+}
+
+/// The song after the host's current one in its shared Up Next, when it can
+/// be played here.
+fn host_next(queue: &[protocol::QueueItem]) -> Option<Track> {
+    let current = queue.iter().position(|i| i.current)?;
+    queue.get(current + 1).map(|i| i.track.clone()).filter(|t| protocol::valid_video_id(&t.video_id))
 }
 
 /// A song as the room sees it: a song from this PC keeps its names only,

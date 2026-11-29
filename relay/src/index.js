@@ -222,10 +222,14 @@ export class Room extends DurableObject {
   }
 
   async state(message) {
+    const seconds = (v, most) => Math.min(most, Math.max(0, Number(v) || 0));
     const state = {
       track: message.track && typeof message.track === "object" ? message.track : null,
       pos: Math.max(0, Number(message.pos) || 0),
       playing: !!message.playing,
+      // The host's crossfade and gap between songs, for listeners to match.
+      fade: seconds(message.fade, 12),
+      gap: seconds(message.gap, 5),
       at: Date.now(),
     };
     if (JSON.stringify(state).length > 8192) return;
@@ -283,6 +287,8 @@ export class Room extends DurableObject {
     if (["play_pause", "next", "previous"].includes(c.do)) cmd = { do: c.do };
     else if (c.do === "seek" && Number.isFinite(c.to) && c.to >= 0) cmd = { do: "seek", to: c.to };
     else if ((c.do === "play" || c.do === "remove") && Number.isSafeInteger(c.uid) && c.uid >= 0) cmd = { do: c.do, uid: c.uid };
+    else if (c.do === "move" && Number.isSafeInteger(c.uid) && c.uid >= 0 && (c.before === null || c.before === undefined || (Number.isSafeInteger(c.before) && c.before >= 0)))
+      cmd = { do: "move", uid: c.uid, before: Number.isSafeInteger(c.before) ? c.before : null };
     else return;
     const now = Date.now();
     me.controls = (me.controls || []).filter((t) => now - t < 10_000);

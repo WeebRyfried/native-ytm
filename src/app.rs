@@ -420,6 +420,10 @@ pub struct App {
     pub added_by: HashMap<u64, String>,
     /// Hosting: the Up Next the room was last shown, as a fingerprint.
     together_queue_sent: Option<u64>,
+    /// Listening: the host's crossfade and gap, as this player has them.
+    together_fade: Option<(Duration, Duration)>,
+    /// Listening: the song this player just faded out of, and when.
+    together_left: Option<(String, Instant)>,
 }
 
 impl App {
@@ -590,6 +594,8 @@ impl App {
             together_resync: Instant::now(),
             added_by: HashMap::new(),
             together_queue_sent: None,
+            together_fade: None,
+            together_left: None,
             active_at: 0.0,
             local,
             local_hits: None,
@@ -2548,6 +2554,11 @@ impl App {
                 {
                     // The preloaded song took over without a gap.
                     log::info!("gapless switch to the next song");
+                    // Listening along: the host may still be on the song
+                    // faded out of, for a moment.
+                    if self.together.listening() {
+                        self.together_left = self.current().map(|t| (t.video_id.clone(), Instant::now()));
+                    }
                     self.preload = None;
                     self.preload_wanted_for = None;
                     if let Some(index) = self.queue.index_of(uid) {
@@ -2672,10 +2683,10 @@ impl App {
     /// Resolves the next song while this one has a little left, so it starts
     /// without a gap.
     fn maybe_preload(&mut self) {
-        if self.together.listening() {
-            return;
-        }
-        if self.preload.is_some() || self.settings.repeat == Repeat::One {
+        // Listening along, the next song is the host's (queued by
+        // `together_follow`), faded into with the host's crossfade.
+        let listening = self.together.listening();
+        if self.preload.is_some() || (self.settings.repeat == Repeat::One && !listening) {
             return;
         }
         let status = self.player.status();
@@ -2688,11 +2699,13 @@ impl App {
         let left = duration.saturating_sub(self.player.position());
         // Early enough that the smart crossfade finds its start ready to
         // look at, beside the last seconds of this one.
-        let ahead = Duration::from_secs(20) + if self.settings.crossfade { crate::player::smart::SCAN } else { Duration::ZERO };
+        let crossfading = if listening { self.together_fade.is_some_and(|(fade, _)| !fade.is_zero()) } else { self.settings.crossfade };
+        let ahead = Duration::from_secs(20) + if crossfading { crate::player::smart::SCAN } else { Duration::ZERO };
         if left > ahead {
             return;
         }
-        let Some(next) = self.queue.next_index(self.settings.repeat, false) else {
+        let repeat = if listening { Repeat::Off } else { self.settings.repeat };
+        let Some(next) = self.queue.next_index(repeat, false) else {
             return;
         };
         let Some(entry) = self.queue.entries.get(next).cloned() else {
@@ -3297,7 +3310,7 @@ impl App {
             return;
         }
         match action {
-            Action::TogetherPerms(_) |
+            Action::TogetherPerms(_) | Action::TogetherMove(..) |
             Action::TogetherStart
             | Action::TogetherJoin(_)
             | Action::TogetherAnswerInvite(_)

@@ -143,7 +143,7 @@ impl Default for Settings {
             normalize: true,
             autoplay: true,
             gapless: true,
-            crossfade: false,
+            crossfade: true,
             crossfade_secs: 6.0,
             repeat: Repeat::Off,
             shuffle: false,
