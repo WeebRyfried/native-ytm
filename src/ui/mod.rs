@@ -14,6 +14,7 @@ mod side_panel;
 mod sidebar;
 mod stats;
 mod titlebar;
+mod together;
 mod topbar;
 mod visualiser;
 pub mod widgets;
@@ -104,6 +105,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         floating_bar(app, &ctx, rest, bar);
     }
     dialogs::show(app, &ctx);
+    together::invite_dialog(app, &ctx);
     dialogs::ytdlp_prompt(app, &ctx);
     toasts(app, &ctx);
     if !fullscreen {

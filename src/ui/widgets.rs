@@ -458,6 +458,20 @@ pub fn track_row(
     place: RowPlace<'_>,
     show_album: bool,
 ) -> RowResponse {
+    track_row_by(ui, cx, track, number, place, show_album, None)
+}
+
+/// A song's row, with who added it to a Listen together queue at the end
+/// of the artist line.
+pub fn track_row_by(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    track: &Track,
+    number: Option<usize>,
+    place: RowPlace<'_>,
+    show_album: bool,
+    added_by: Option<&str>,
+) -> RowResponse {
     let height = if matches!(place, RowPlace::Queue(_)) { 52.0 } else { theme::ROW_HEIGHT };
     let width = ui.available_width();
     // Queue rows also drag, to reorder.
@@ -566,7 +580,14 @@ pub fn track_row(
     if let Some(mark) = cx.offline.get(&track.video_id) {
         offline_mark(&mut line, *mark);
     }
-    let line_w = line.available_width();
+    let mut line_w = line.available_width();
+    if let Some(name) = added_by {
+        let by = ui.painter().layout_no_wrap(format!("Added by {name}"), theme::regular(12.0), theme::text_faint());
+        let by_w = by.size().x.min(line_w * 0.7);
+        line_w = (line_w - by_w - 10.0).max(20.0);
+        let at = pos2(x + text_w - by_w, top + title_h + gap + (line_h - by.size().y) / 2.0);
+        ui.painter().with_clip_rect(Rect::from_min_size(at, vec2(by_w, line_h))).galley(at, by, theme::text_faint());
+    }
     if track.artists.is_empty() {
         clipped_label(&mut line, track.extra.as_deref().unwrap_or(""), line_font, theme::text_dim(), line_w, Sense::hover());
     } else {
@@ -1351,10 +1372,11 @@ fn category_grid(ui: &mut Ui, cx: &mut Cx<'_>, items: &[Item]) {
     }
 }
 
-/// The tabs atop the queue and lyrics ("UP NEXT", "LYRICS"), with one
+/// The tabs atop the queue, the lyrics and Listen together ("UP NEXT",
+/// "LYRICS", "TOGETHER"), with one
 /// divider under the whole row, the close button's part too. Returns the
 /// tab clicked, and whether the close button was.
-pub fn tab_header(ui: &mut Ui, current: crate::model::SideTab, close: bool) -> (Option<crate::model::SideTab>, bool) {
+pub fn tab_header(ui: &mut Ui, current: crate::model::SideTab, close: bool, together: bool) -> (Option<crate::model::SideTab>, bool) {
     use crate::model::SideTab;
     let row = ui.available_rect_before_wrap();
     let height = 40.0;
@@ -1364,9 +1386,15 @@ pub fn tab_header(ui: &mut Ui, current: crate::model::SideTab, close: bool) -> (
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let tabs_w = if close { row.width() - 40.0 } else { row.width() };
-        for (tab, label) in [(SideTab::UpNext, "UP NEXT"), (SideTab::Lyrics, "LYRICS")] {
+        // TOGETHER only while in a session, or opened from the player bar.
+        let tabs: &[(SideTab, &str)] = if together || current == SideTab::Together {
+            &[(SideTab::UpNext, "UP NEXT"), (SideTab::Lyrics, "LYRICS"), (SideTab::Together, "TOGETHER")]
+        } else {
+            &[(SideTab::UpNext, "UP NEXT"), (SideTab::Lyrics, "LYRICS")]
+        };
+        for &(tab, label) in tabs {
             let selected = current == tab;
-            let (rect, response) = ui.allocate_exact_size(vec2((tabs_w / 2.0).max(80.0), height), Sense::click());
+            let (rect, response) = ui.allocate_exact_size(vec2((tabs_w / tabs.len() as f32).max(70.0), height), Sense::click());
             let response = response.on_hover_cursor(CursorIcon::PointingHand);
             let color = if selected || response.hovered() { theme::text() } else { theme::text_dim() };
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, theme::semibold(13.5), color);

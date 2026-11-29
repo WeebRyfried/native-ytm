@@ -85,6 +85,20 @@ pub struct Settings {
     pub discord: bool,
     /// Another Discord application than the default, whose name shows.
     pub discord_client_id: String,
+    /// Listen together: the "Listen along" button on Discord while a
+    /// session is open.
+    pub together_discord: bool,
+    /// Another Listen together relay than the app's own (empty: the app's).
+    pub together_relay: String,
+    /// This install's id in Listen together rooms, made once.
+    pub together_client: String,
+    /// The name shown in Listen together; none: the YouTube Music
+    /// account's (or Discord's).
+    pub together_name: Option<String>,
+    /// The picture shown there: "youtube", "discord" or "none".
+    pub together_picture: String,
+    /// A "Listen along" link opened from Discord joins without asking.
+    pub together_auto_join: bool,
     /// Scrobble to Last.fm, once connected.
     pub scrobble: bool,
     /// Signed in, add the songs played to the account's history.
@@ -149,6 +163,12 @@ impl Default for Settings {
             reading_style: crate::readings::Style::Romaji,
             discord: true,
             discord_client_id: String::new(),
+            together_discord: true,
+            together_relay: String::new(),
+            together_client: String::new(),
+            together_name: None,
+            together_picture: "youtube".to_owned(),
+            together_auto_join: false,
             scrobble: true,
             history: true,
             romanized_titles: true,

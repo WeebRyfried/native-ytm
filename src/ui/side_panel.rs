@@ -1,4 +1,4 @@
-//! The right panel: what plays next, or the lyrics.
+//! The right panel: what plays next, the lyrics, or Listen together.
 
 use egui::{Align, CornerRadius, CursorIcon, Layout, Rect, RichText, Sense, Stroke, Ui, vec2};
 
@@ -8,7 +8,7 @@ use crate::theme::{self, Icon};
 use crate::ui::widgets::{self, RowPlace};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let (picked, closed) = widgets::tab_header(ui, app.side_tab, true);
+    let (picked, closed) = widgets::tab_header(ui, app.side_tab, true, app.together.session.is_some());
     if let Some(tab) = picked {
         app.actions.push(Action::ShowSidePanel(tab));
     }
@@ -19,11 +19,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     match app.side_tab {
         SideTab::UpNext => queue(app, ui),
         SideTab::Lyrics => crate::ui::lyrics::show(app, ui, false),
+        SideTab::Together => crate::ui::together::show(app, ui),
     }
 }
 
 /// What plays next, which a drag reorders. The full view shows it too.
 pub fn queue(app: &mut App, ui: &mut Ui) {
+    if app.together.listening() {
+        return shared_queue(app, ui);
+    }
     if app.queue.entries.is_empty() {
         ui.add_space(40.0);
         ui.vertical_centered(|ui| {
@@ -57,6 +61,7 @@ pub fn queue(app: &mut App, ui: &mut Ui) {
     let drag_from = app.drag_from;
     let mut drop_at: Option<usize> = None;
     let mut started_drag: Option<usize> = None;
+    let added_by = app.added_by.clone();
     let mut cx = app.cx();
     egui::ScrollArea::vertical()
         .id_salt("queue")
@@ -71,7 +76,8 @@ pub fn queue(app: &mut App, ui: &mut Ui) {
                     ui.allocate_space(vec2(ui.available_width(), 52.0));
                     continue;
                 }
-                let row = widgets::track_row(ui, &mut cx, &entry.track, None, RowPlace::Queue(entry.uid), false);
+                let by = added_by.get(&entry.uid).cloned();
+                let row = widgets::track_row_by(ui, &mut cx, &entry.track, None, RowPlace::Queue(entry.uid), false, by.as_deref());
                 let response = row.response;
                 if current_index == Some(index) && scroll_to_current {
                     response.scroll_to_me(Some(Align::Center));
@@ -112,4 +118,28 @@ pub fn queue(app: &mut App, ui: &mut Ui) {
             }
         }
     }
+}
+
+/// Listening along: the host's Up Next, as the host shares it. Songs can be
+/// added (their menus send them to the host) but not moved or removed.
+fn shared_queue(app: &mut App, ui: &mut Ui) {
+    let items = app.together.session.as_ref().map(|s| s.queue.clone()).unwrap_or_default();
+    let host = app.together.session.as_ref().map(|s| s.host_name()).unwrap_or_default();
+    ui.label(RichText::new(format!("{host}'s queue")).font(theme::semibold(15.0)).color(theme::text()));
+    ui.add_space(8.0);
+    let mut cx = app.cx();
+    egui::ScrollArea::vertical()
+        .id_salt("shared-queue")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for item in &items {
+                let row = widgets::track_row_by(ui, &mut cx, &item.track, None, RowPlace::List, false, item.added_by.as_deref());
+                if item.current {
+                    let rect = row.response.rect;
+                    let bar = Rect::from_min_size(rect.left_top(), vec2(3.0, rect.height()));
+                    ui.painter().rect_filled(bar, CornerRadius::same(1), theme::accent());
+                }
+            }
+        });
 }

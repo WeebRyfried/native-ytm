@@ -129,7 +129,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     // egui fades a list's edges into the panel colour, which is not what
     // shows here: the backdrop is.
     side.spacing_mut().scroll.fade.strength = 0.0;
-    let (picked, _) = widgets::tab_header(&mut side, app.full_tab, false);
+    let (picked, _) = widgets::tab_header(&mut side, app.full_tab, false, app.together.session.is_some());
     if let Some(tab) = picked {
         app.actions.push(Action::ShowSidePanel(tab));
     }
@@ -137,6 +137,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     match app.full_tab {
         SideTab::UpNext => side_panel::queue(app, &mut side),
         SideTab::Lyrics => lyrics::show(app, &mut side, true),
+        SideTab::Together => crate::ui::together::show(app, &mut side),
     }
 }
 

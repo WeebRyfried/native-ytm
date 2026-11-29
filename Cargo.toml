@@ -1,6 +1,6 @@
 [package]
 name = "native-ytm"
-version = "0.4.9"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -44,6 +44,12 @@ raw-window-handle = "0.6"
 # needs no OpenSSL.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "gzip", "http2", "stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process"] }
+# Listen together's connection to its relay (src/together, relay/): a
+# WebSocket over the same rustls as reqwest's; the room names and the
+# host's key from the system's randomness (versions already built).
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
 # Demuxing and AAC: YouTube's MP4 (itag 140) and WebM (Opus) audio; and
 # for the songs in the person's own folders, MP3, FLAC, Ogg Vorbis, WAV,
 # AIFF and ALAC, with their ID3 tags.
@@ -65,7 +71,7 @@ roxmltree = "0.20"
 [target.'cfg(windows)'.dependencies]
 # DPAPI for the signed-in cookie, the title bar's colours, message boxes,
 # and the song note at the corner of the screen (src/overlay.rs).
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Time", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
 
 # The Start menu shortcut that names the app in the media overlay, whether
 # there is internet (the Network List Manager), and the folder picker: COM.

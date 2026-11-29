@@ -156,6 +156,11 @@ sounds as good as your account allows.
 - **Discord**: "Listening to" the artist, with the artwork, the song and a
   progress bar on your profile. Songs on this PC show their album's
   artwork too, found online, since Discord shows only pictures on the web.
+- **Listen together**: start a session and friends hear what you play, in
+  step, from the "Listen along" button on your Discord profile or an invite
+  link. They can add songs to your queue (each marked with who added it)
+  and chat. Each listener's app plays the songs from YouTube itself; a
+  small relay (relay/) passes along what plays and the chat.
 - **Last.fm**: scrobbling and now playing, and in the player bar how many
   times you've played the song and the artist; on an artist's page, how
   often you've scrobbled them.
@@ -293,6 +298,7 @@ cargo build --release
 | Remembered | `src/personal.rs` | recent searches, how far each song's lyrics are moved, and whose lyrics each song shows |
 | Offline | `src/net.rs` | whether there is internet, from Windows' Network List Manager, asked when a request fails and while offline |
 | Desktop | `src/discord.rs`, `src/lastfm.rs`, `src/platform.rs` | Discord's local pipe, Last.fm's API, DPAPI, the app's identity for the media flyout |
+| Listen together | `src/together/`, `src/app/together.rs`, `src/ui/together.rs`, `relay/` | a WebSocket to a Cloudflare Worker (a Durable Object per session) passing what the host plays, the shared queue and the chat; listeners keep to the host's place by the relay's clock |
 
 **Streams.** The player endpoint is asked as one of the clients YouTube
 serves direct addresses to without a JavaScript challenge (visionOS, then

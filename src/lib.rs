@@ -26,6 +26,7 @@ pub mod settings;
 pub mod stats;
 pub mod stream;
 pub mod theme;
+pub mod together;
 pub mod ui;
 pub mod update;
 pub mod visualiser;

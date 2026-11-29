@@ -630,6 +630,15 @@ fn connections(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
             "Show what you're listening to in your Discord status.",
             &mut draft.discord,
         );
+        if draft.discord {
+            divider(ui);
+            toggle_row(
+                ui,
+                "Listen along button on Discord",
+                "",
+                &mut draft.together_discord,
+            );
+        }
         if app.signed_in {
             divider(ui);
             toggle_row(ui, "Add songs to your YouTube history", "Songs you play shape your recommendations.", &mut draft.history);
@@ -908,6 +917,11 @@ fn advanced(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
         row(ui, "Discord application", "Its name shows in your status.", 260.0, |ui| {
             ui.add(egui::TextEdit::singleline(&mut draft.discord_client_id).desired_width(240.0).hint_text("YouTube Music"));
         });
+        divider(ui);
+        row(ui, "Listen together server", "", 260.0, |ui| {
+            let hint = if crate::together::DEFAULT_RELAY.is_empty() { "https://…" } else { "the app's own" };
+            ui.add(egui::TextEdit::singleline(&mut draft.together_relay).desired_width(240.0).hint_text(hint));
+        });
         if app.lastfm.status() == crate::lastfm::Status::Disconnected {
             divider(ui);
             let mut create = false;
@@ -1046,7 +1060,7 @@ fn toggle_row(ui: &mut Ui, title: &str, detail: &str, on: &mut bool) {
 }
 
 /// A switch, sliding and colouring as it turns on.
-fn switch(ui: &mut Ui, on: bool) -> Response {
+pub(super) fn switch(ui: &mut Ui, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let t = ui.ctx().animate_bool_with_time(response.id, on, 0.14);

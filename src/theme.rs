@@ -565,6 +565,10 @@ fastframe_icons::icons! {
         Clock => lucide "clock",
         Pencil => lucide "pencil",
         Minus => lucide "minus",
+        Users => lucide "users",
+        Lock => lucide "lock",
+        Unlock => "lock-open",
+        Send => "send",
     }
 }
 

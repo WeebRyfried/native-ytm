@@ -165,6 +165,8 @@ impl PageState {
 pub enum SideTab {
     UpNext,
     Lyrics,
+    /// Listen together: who is listening, and the chat.
+    Together,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,4 +382,52 @@ pub enum Action {
     ClearDownloads,
     ShowWindow,
     Quit,
+    /// Listen together: opens a session, as its host.
+    TogetherStart,
+    /// Joins a session from an invite (a link, or the room alone).
+    TogetherJoin(String),
+    /// The invite opened from a link: join it, or not.
+    TogetherAnswerInvite(bool),
+    /// Leaves the session (the host ends it).
+    TogetherLeave,
+    /// Sends what the chat box holds.
+    TogetherSend,
+    /// The host removes someone, by their id in the room.
+    TogetherKick(String),
+    /// The host lets no one else in, or lets them in again.
+    TogetherLock(bool),
+    /// The picture shown in sessions: "youtube", "discord" or "none".
+    TogetherPicture(String),
+    /// Links from Discord join without asking, or not.
+    TogetherAutoJoin(bool),
+}
+
+impl Action {
+    /// Whether this changes what plays or where: while listening along, the
+    /// host decides that.
+    pub fn changes_playback(&self) -> bool {
+        matches!(
+            self,
+            Action::PlayTracks { .. }
+                | Action::PlayTrack(_)
+                | Action::PlaySong { .. }
+                | Action::PlayWatch { .. }
+                | Action::PlayPlaylist { .. }
+                | Action::StartRadio(_)
+                | Action::PlayNext(_)
+                | Action::AddToQueue(_)
+                | Action::PlayQueueEntry(_)
+                | Action::RemoveFromQueue(_)
+                | Action::MoveInQueue(..)
+                | Action::ClearQueue
+                | Action::TogglePlay
+                | Action::Next
+                | Action::Previous
+                | Action::Seek(_)
+                | Action::SeekBy(_)
+                | Action::ToggleShuffle
+                | Action::SetShuffle(_)
+                | Action::CycleRepeat
+        )
+    }
 }

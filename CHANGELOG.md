@@ -4,6 +4,16 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.0 — 29 November 2026
+
+Listen together.
+
+- **Listen together.** Start a session from the new Together tab (the people button in the player bar) and friends hear what you play, in step with you. They join from the Listen along button on your Discord profile, or an invite link. Each listener's app plays the songs from YouTube itself, at its own quality.
+- **A shared queue.** Listeners can add songs to the host's queue with Add to queue or Play next; everyone sees the same Up Next, each song marked with who added it. Songs added line up ahead of the radio.
+- **Chat, and who's there.** Everyone in the session, with their app's version and whether they're in step, and a chat beside them. The host can copy the invite link, lock the session, remove someone or end it.
+- **Your name and picture** are your YouTube Music account's (or Discord's), and can be changed before you start or join.
+- **Allow automatic join from Discord** joins from a Listen along click without asking.
+
 ## 0.4.9 — 28 November 2026
 
 Less work while hidden behind another window, and full screen that fills the screen.

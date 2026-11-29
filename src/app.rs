@@ -24,7 +24,10 @@ use crate::settings::{self, Paths, Repeat, Session, Settings};
 use crate::{discord, lastfm, local, net, update};
 
 mod art_theme;
+mod together;
 mod tools;
+
+pub use together::JOIN_REQUESTED;
 
 pub use tools::Job;
 
@@ -404,6 +407,19 @@ pub struct App {
     pub drag_from: Option<usize>,
     /// A scroll position to jump the page to once (screenshots).
     pub scroll_to: Option<f32>,
+    /// Listen together: the session, if any (src/together).
+    pub together: crate::together::Together,
+    /// Hosting: what the room was last told (the song, whether it moved,
+    /// where, and when).
+    together_sent: Option<(String, bool, f64, Instant)>,
+    /// Listening: what the host was last told of this app, and when it last
+    /// started or sought to keep up.
+    together_status: Option<crate::together::protocol::Status>,
+    together_resync: Instant,
+    /// Who added which queue entries in the session (by entry uid).
+    pub added_by: HashMap<u64, String>,
+    /// Hosting: the Up Next the room was last shown, as a fingerprint.
+    together_queue_sent: Option<u64>,
 }
 
 impl App {
@@ -469,6 +485,7 @@ impl App {
             let waker = waker.clone();
             Arc::new(move || waker.wake())
         };
+        let together = crate::together::Together::new(backend.runtime.handle().clone(), String::new(), wake_with(&waker));
         let local = local::LocalLibrary::new(paths.cache.join("local"), wake_with(&waker));
         let updater = update::Updater::new(backend.runtime.handle().clone(), backend.http.clone(), wake_with(&waker));
         // A first look for an update a little after starting, when the
@@ -567,6 +584,12 @@ impl App {
             fullscreen: false,
             full_view_before: false,
             maximized_before: false,
+            together,
+            together_sent: None,
+            together_status: None,
+            together_resync: Instant::now(),
+            added_by: HashMap::new(),
+            together_queue_sent: None,
             active_at: 0.0,
             local,
             local_hits: None,
@@ -660,6 +683,11 @@ impl App {
         if app.settings.discord && std::env::var_os("NATIVE_YTM_NO_DISCORD").is_none() {
             app.presence = Some(discord::Presence::spawn(&app.discord_client_id()));
         }
+        if app.settings.together_client.trim().is_empty() {
+            app.settings.together_client = crate::together::random_token(24);
+            app.save_settings();
+        }
+        app.together.client = app.settings.together_client.clone();
         app.note_version(first_run);
         app.tray = fastframe_tray::Tray::spawn(tray_config(), {
             let waker = app.waker.clone();
@@ -790,6 +818,7 @@ impl App {
         self.retry_lyrics();
         self.maybe_extend();
         self.upgrade_tick();
+        self.together_tick();
         self.presence_tick();
         self.scrobble_tick();
         self.ticking
@@ -2617,6 +2646,10 @@ impl App {
 
     /// Moves to the next entry and plays it. `manual` is the Next button.
     fn advance(&mut self, manual: bool) {
+        // Listening along, the host's next song comes from the room.
+        if self.together.listening() {
+            return;
+        }
         match self.queue.next_index(self.settings.repeat, manual) {
             Some(index) => {
                 self.queue.current = Some(index);
@@ -2638,6 +2671,9 @@ impl App {
     /// Resolves the next song while this one has a little left, so it starts
     /// without a gap.
     fn maybe_preload(&mut self) {
+        if self.together.listening() {
+            return;
+        }
         if self.preload.is_some() || self.settings.repeat == Repeat::One {
             return;
         }
@@ -2708,6 +2744,9 @@ impl App {
 
     /// Keeps a few songs ahead in the queue: more of its radio or playlist.
     fn maybe_extend(&mut self) {
+        if self.together.listening() {
+            return;
+        }
         if !self.settings.autoplay || self.extending || self.radio_dry || self.queue.current.is_none() {
             return;
         }
@@ -2799,6 +2838,10 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
+        if self.together.listening() {
+            self.listening_note();
+            return;
+        }
         let status = self.player.status();
         match status.state {
             PlayState::Playing | PlayState::Buffering => self.player.pause(),
@@ -3197,8 +3240,33 @@ impl App {
         }
     }
 
+    /// Says why playback can't be changed while listening along.
+    fn listening_note(&mut self) {
+        let host = self.together.session.as_ref().map_or_else(|| "The host".to_owned(), |s| s.host_name());
+        self.toast(format!("{host} controls playback"), ToastKind::Info);
+    }
+
     pub fn apply(&mut self, action: Action) {
+        if self.together.listening()
+            && let Action::PlayNext(tracks) | Action::AddToQueue(tracks) = &action
+        {
+            self.together_add(tracks, matches!(action, Action::PlayNext(_)));
+            return;
+        }
+        if self.together.listening() && action.changes_playback() {
+            self.listening_note();
+            return;
+        }
         match action {
+            Action::TogetherStart
+            | Action::TogetherJoin(_)
+            | Action::TogetherAnswerInvite(_)
+            | Action::TogetherLeave
+            | Action::TogetherSend
+            | Action::TogetherKick(_)
+            | Action::TogetherLock(_)
+            | Action::TogetherPicture(_)
+            | Action::TogetherAutoJoin(_) => self.apply_together(action),
             Action::Navigate(route) => self.navigate(route),
             Action::Back => {
                 self.leave_fullscreen();
@@ -3347,7 +3415,9 @@ impl App {
             Action::PlayNext(tracks) => {
                 let n = tracks.len();
                 let empty = self.queue.current.is_none();
+                let before = self.queue_max_uid();
                 self.queue.play_next(tracks);
+                self.mark_own_adds(before);
                 self.toast(
                     if n == 1 { "Song will play next".to_owned() } else { format!("{n} songs will play next") },
                     ToastKind::Info,
@@ -3361,7 +3431,9 @@ impl App {
             Action::AddToQueue(tracks) => {
                 let n = tracks.len();
                 let empty = self.queue.current.is_none();
+                let before = self.queue_max_uid();
                 self.queue.append(tracks);
+                self.mark_own_adds(before);
                 self.toast(
                     if n == 1 { "Added to queue".to_owned() } else { format!("{n} songs added to queue") },
                     ToastKind::Info,
@@ -4302,6 +4374,7 @@ impl App {
         {
             self.art_queue.push_front(query);
         }
+        let (join_url, party) = self.together_presence();
         let activity = self.current().filter(|_| self.playing()).map(|track| {
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4332,6 +4405,8 @@ impl App {
                     .map(|id| format!("https://music.youtube.com/channel/{id}")),
                 start_ms,
                 end_ms,
+                join_url: join_url.clone(),
+                party: party.clone(),
             }
         });
         if let Some(presence) = &mut self.presence {
@@ -4455,6 +4530,9 @@ impl App {
     }
 
     pub fn shutdown(&mut self) {
+        // Quitting ends a session for everyone (a crash leaves the room a
+        // minute to come back to).
+        self.together.leave();
         self.play_log.finish();
         if self.personal_dirty.take().is_some() {
             settings::save(&self.paths.personal(), &self.personal);

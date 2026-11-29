@@ -232,6 +232,71 @@ pub fn show_in_folder(path: &Path) {
     let _ = path;
 }
 
+/// Minutes this PC's clock is ahead of UTC, summer time included.
+#[cfg(windows)]
+pub fn utc_offset_minutes() -> i32 {
+    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    // SAFETY: a plain structure the call fills in.
+    let (id, info) = unsafe {
+        let mut info: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        let id = GetTimeZoneInformation(&raw mut info);
+        (id, info)
+    };
+    // 1: standard time, 2: summer time (TIME_ZONE_ID_STANDARD, _DAYLIGHT).
+    let extra = match id {
+        1 => info.StandardBias,
+        2 => info.DaylightBias,
+        _ => 0,
+    };
+    -(info.Bias + extra)
+}
+
+#[cfg(not(windows))]
+pub fn utc_offset_minutes() -> i32 {
+    0
+}
+
+/// Lets `native-ytm://` links open this app (Listen together's invites),
+/// for this user, pointing at this executable (updates move it).
+#[cfg(windows)]
+pub fn register_link_scheme() {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    let values: [(&str, Option<&str>, &str); 4] = [
+        (r"Software\Classes\native-ytm", None, "URL:Native YTM"),
+        (r"Software\Classes\native-ytm", Some("URL Protocol"), ""),
+        (r"Software\Classes\native-ytm\DefaultIcon", None, &format!("\"{}\",0", exe.display())),
+        (r"Software\Classes\native-ytm\shell\open\command", None, &command),
+    ];
+    for (key, name, value) in values {
+        let (key, data) = (wide(key), wide(value));
+        let name = name.map(wide);
+        // SAFETY: NUL-terminated strings that outlive the call, and the
+        // data's length in bytes, its NUL included.
+        let result = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
+                REG_SZ,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+            )
+        };
+        if result != 0 {
+            log::warn!("native-ytm:// links: registry error {result}");
+            return;
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn register_link_scheme() {}
+
 /// The main window, for dialogs to belong to.
 static MAIN_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 

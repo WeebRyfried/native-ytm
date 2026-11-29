@@ -6,9 +6,13 @@
 //! what the app last asked for (no more often than Discord allows), and
 //! reconnects when Discord restarts. Nothing here ever waits on the
 //! interface, or the interface on it.
+//!
+//! Discord also says who is signed in when the app connects; Listen
+//! together names people by that (`Presence::user`).
 
 use std::fs::File;
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -30,6 +34,32 @@ pub struct Activity {
     /// When the song started, in Unix milliseconds, given where it is now.
     pub start_ms: i64,
     pub end_ms: Option<i64>,
+    /// Listen together's invite page, for a "Listen along" button.
+    pub join_url: Option<String>,
+    /// The session's room, how many are in it, and how many it takes.
+    pub party: Option<(String, u32, u32)>,
+}
+
+/// Who is signed in to Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct User {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+impl User {
+    /// Their picture, small, from Discord's servers: their own, or the
+    /// stand-in Discord gives those without one.
+    pub fn avatar_url(&self) -> String {
+        match &self.avatar {
+            Some(hash) => format!("https://cdn.discordapp.com/avatars/{}/{hash}.png?size=64", self.id),
+            None => {
+                let index = self.id.parse::<u64>().map_or(0, |id| (id >> 22) % 6);
+                format!("https://cdn.discordapp.com/embed/avatars/{index}.png")
+            }
+        }
+    }
 }
 
 impl Activity {
@@ -42,6 +72,8 @@ impl Activity {
             && self.url == other.url
             && (self.start_ms - other.start_ms).abs() < 1500
             && self.end_ms.is_some() == other.end_ms.is_some()
+            && self.join_url == other.join_url
+            && self.party == other.party
     }
 }
 
@@ -54,20 +86,29 @@ pub struct Presence {
     tx: Sender<Message>,
     last: Option<Activity>,
     pub client_id: String,
+    user: Arc<parking_lot::Mutex<Option<User>>>,
 }
 
 impl Presence {
     pub fn spawn(client_id: &str) -> Self {
         let (tx, rx) = channel();
         let id = client_id.to_owned();
+        let user = Arc::new(parking_lot::Mutex::new(None));
+        let shared = user.clone();
         let _ = std::thread::Builder::new()
             .name("discord".into())
-            .spawn(move || run(&id, &rx));
+            .spawn(move || run(&id, &rx, &shared));
         Self {
             tx,
             last: None,
             client_id: client_id.to_owned(),
+            user,
         }
+    }
+
+    /// Who is signed in to Discord, once it has said.
+    pub fn user(&self) -> Option<User> {
+        self.user.lock().clone()
     }
 
     /// What should show; `None` clears it. Cheap to call every frame.
@@ -94,7 +135,7 @@ impl Drop for Presence {
 const MIN_GAP: Duration = Duration::from_secs(4);
 const RETRY: Duration = Duration::from_secs(15);
 
-fn run(client_id: &str, rx: &Receiver<Message>) {
+fn run(client_id: &str, rx: &Receiver<Message>, user: &parking_lot::Mutex<Option<User>>) {
     let mut pipe: Option<File> = None;
     let mut wanted: Option<Activity> = None;
     // What Discord shows, when known: nothing, to begin with.
@@ -111,6 +152,9 @@ fn run(client_id: &str, rx: &Receiver<Message>) {
         };
         if pending && pipe.is_none() {
             wait = wait.max(next_connect.saturating_duration_since(Instant::now()));
+        } else if pipe.is_none() {
+            // Nothing to show yet, but who is signed in is wanted early.
+            wait = wait.min(next_connect.saturating_duration_since(Instant::now()));
         }
         let wait = wait.max(Duration::from_millis(50));
         match rx.recv_timeout(wait) {
@@ -127,6 +171,19 @@ fn run(client_id: &str, rx: &Receiver<Message>) {
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return clear(pipe.as_mut(), &mut nonce),
             Err(RecvTimeoutError::Timeout) => {}
         }
+        if pipe.is_none() && Instant::now() >= next_connect {
+            match connect(client_id) {
+                Ok((file, signed_in)) => {
+                    log::info!("connected to Discord");
+                    *user.lock() = signed_in;
+                    pipe = Some(file);
+                }
+                Err(error) => {
+                    log::debug!("Discord: {error}");
+                    next_connect = Instant::now() + RETRY;
+                }
+            }
+        }
         if sent.as_ref() == Some(&wanted) || last_send.elapsed() < MIN_GAP {
             continue;
         }
@@ -135,8 +192,9 @@ fn run(client_id: &str, rx: &Receiver<Message>) {
                 continue;
             }
             match connect(client_id) {
-                Ok(file) => {
+                Ok((file, signed_in)) => {
                     log::info!("connected to Discord");
+                    *user.lock() = signed_in;
                     pipe = Some(file);
                 }
                 Err(error) => {
@@ -169,7 +227,7 @@ fn clear(pipe: Option<&mut File>, nonce: &mut u64) {
     }
 }
 
-fn connect(client_id: &str) -> std::io::Result<File> {
+fn connect(client_id: &str) -> std::io::Result<(File, Option<User>)> {
     let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, "Discord is not running");
     for n in 0..10 {
         let path = format!(r"\\.\pipe\discord-ipc-{n}");
@@ -181,7 +239,21 @@ fn connect(client_id: &str) -> std::io::Result<File> {
                     last = std::io::Error::other(format!("handshake refused: {}", reply["message"]));
                     continue;
                 }
-                return Ok(file);
+                let signed_in = &reply["data"]["user"];
+                let user = signed_in["id"].as_str().map(|id| User {
+                    id: id.to_owned(),
+                    name: signed_in["global_name"]
+                        .as_str()
+                        .filter(|n| !n.trim().is_empty())
+                        .or_else(|| signed_in["username"].as_str())
+                        .unwrap_or("Discord user")
+                        .to_owned(),
+                    avatar: signed_in["avatar"]
+                        .as_str()
+                        .filter(|a| a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                        .map(str::to_owned),
+                });
+                return Ok((file, user));
             }
             Err(error) => last = error,
         }
@@ -238,12 +310,24 @@ fn activity_json(activity: &Activity) -> Value {
         "state": text(&activity.artist),
         "timestamps": timestamps,
         "assets": assets,
-        "buttons": [{ "label": "Play on YouTube Music", "url": activity.url }],
+        "buttons": buttons(activity),
     });
+    if let Some((id, size, most)) = &activity.party {
+        value["party"] = json!({ "id": id, "size": [size, most] });
+    }
     if let Some(url) = &activity.artist_url {
         value["state_url"] = json!(url);
     }
     value
+}
+
+/// Discord takes two at most, each a label and a web address.
+fn buttons(activity: &Activity) -> Value {
+    let song = json!({ "label": "Play on YouTube Music", "url": activity.url });
+    match &activity.join_url {
+        Some(join) => json!([{ "label": "Listen along", "url": join }, song]),
+        None => json!([song]),
+    }
 }
 
 /// Discord takes 2 to 128 characters.
@@ -299,6 +383,8 @@ mod tests {
             artist_url: None,
             start_ms: 1_000_000,
             end_ms: Some(1_200_000),
+            join_url: None,
+            party: None,
         };
         let mut b = a.clone();
         b.start_ms += 400;

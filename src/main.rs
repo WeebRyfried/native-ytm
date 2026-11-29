@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use native_ytm::app::{App, SHOW_REQUESTED};
+use native_ytm::app::{App, JOIN_REQUESTED, SHOW_REQUESTED};
 use native_ytm::{platform, settings::Paths, theme, ui};
 
 fn main() {
@@ -42,10 +42,25 @@ fn main() {
         Some(dir) => format!("dev.native-ytm.NativeYtm.{:x}", fnv(&dir.to_string_lossy())),
         None => "dev.native-ytm.NativeYtm".to_owned(),
     };
+    // A Listen together invite clicked (native-ytm://join/<room>): the
+    // running copy is handed it, or this one opens it once started.
+    let invite = args
+        .iter()
+        .skip(1)
+        .find(|a| a.starts_with("native-ytm://"))
+        .and_then(|link| native_ytm::together::protocol::room_from_link(link));
+    let request = invite.as_ref().map_or_else(|| "show".to_owned(), |room| format!("join:{room}"));
     let slot = fastframe_instance::Slot::new(&slot_name);
     let wake = waker.clone();
-    let _guard = match slot.claim("show", move |request| match request {
+    let _guard = match slot.claim(&request, move |request| match request {
         "show" => {
+            SHOW_REQUESTED.store(true, Ordering::SeqCst);
+            wake.wake();
+            Some("ok".to_owned())
+        }
+        join if join.starts_with("join:") => {
+            let room = native_ytm::together::protocol::room_from_link(&join["join:".len()..])?;
+            *JOIN_REQUESTED.lock() = Some(room);
             SHOW_REQUESTED.store(true, Ordering::SeqCst);
             wake.wake();
             Some("ok".to_owned())
@@ -72,6 +87,10 @@ fn main() {
     // its media overlay from this id.
     if native_ytm::settings::profile().is_none() {
         platform::register_app_identity(&paths.config);
+        platform::register_link_scheme();
+    }
+    if let Some(room) = invite {
+        *JOIN_REQUESTED.lock() = Some(room);
     }
     let left_behind = std::env::current_exe().is_ok_and(|exe| exe.with_extension("exe.old").exists());
     if updated_from.is_some() || left_behind {
@@ -346,6 +365,11 @@ fn dev_route(app: &mut App) {
             "fullscreen" => Action::ToggleFullscreen,
             "queue" => Action::ShowSidePanel(SideTab::UpNext),
             "lyrics" => Action::ShowSidePanel(SideTab::Lyrics),
+            // Listen together: the tab, a session as its host, or joining
+            // one (`join:<room or link>`).
+            "together" => Action::ShowSidePanel(SideTab::Together),
+            "host" => Action::TogetherStart,
+            "join" => Action::TogetherJoin(arg.to_owned()),
             "signin" => Action::OpenSignIn,
             "full" => Action::ToggleFullView,
             "play" => Action::PlayWatch { video_id: Some(arg.to_owned()), playlist_id: None, params: None, title: None },

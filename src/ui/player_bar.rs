@@ -380,6 +380,22 @@ fn extras(app: &mut App, ui: &mut Ui) {
     if widgets::icon_button(ui, Icon::Queue, 20.0, if queue_on { theme::text() } else { theme::text_dim() }, "Up next (Q)").clicked() {
         app.actions.push(if queue_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::UpNext) });
     }
+    // Listen together: a dot while in a session, the accent with unread
+    // chat.
+    let together_on = if full { app.full_tab == SideTab::Together } else { app.settings.side_panel && app.side_tab == SideTab::Together };
+    let in_session = app.together.session.as_ref();
+    let unread = in_session.is_some_and(|s| s.unread > 0);
+    let r = widgets::icon_button(ui, Icon::Users, 20.0, if together_on || in_session.is_some() { theme::text() } else { theme::text_dim() }, "Listen together");
+    if in_session.is_some() {
+        if unread {
+            ui.painter().circle_filled(egui::pos2(r.rect.right() - 6.0, r.rect.top() + 6.0), 3.5, theme::accent());
+        } else {
+            dot(ui, r.rect);
+        }
+    }
+    if r.clicked() {
+        app.actions.push(if together_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::Together) });
+    }
     let shuffle = app.queue.shuffle;
     let shuffle_tint = if shuffle { theme::text() } else { theme::text_faint() };
     let r = widgets::icon_button(ui, Icon::Shuffle, 20.0, shuffle_tint, if shuffle { "Shuffle is on" } else { "Shuffle" });
