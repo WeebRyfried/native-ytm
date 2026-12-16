@@ -272,7 +272,8 @@ Rust 1.98 or newer, with the MSVC build tools:
 cargo build --release
 ```
 
-`target\release\native-ytm.exe` is the whole app.
+`target\release\native-ytm.exe` is the whole app. The Android app, and how
+to build it, is in [`android/`](android).
 
 <details>
 <summary><b>How it works</b></summary>
