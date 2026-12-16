@@ -45,6 +45,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Keeps the music playing with the app away, and is where the phone meets
@@ -98,19 +101,19 @@ class PlaybackService : Service() {
         }
         registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         scope.launch {
-            Core.player.map(::Shown).distinctUntilChanged().collect { show(Core.player.value) }
+            Core.here.map(::Shown).distinctUntilChanged().collect { show(Core.here.value) }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            TOGGLE -> Core.send("TogglePlay")
-            NEXT -> Core.send("Next")
-            PREVIOUS -> Core.send("Previous")
+            TOGGLE -> Core.sendHere("TogglePlay")
+            NEXT -> Core.sendHere("Next")
+            PREVIOUS -> Core.sendHere("Previous")
             LIKE -> like()
         }
         // Asked for in the foreground: it must show at once, whatever plays.
-        show(Core.player.value, starting = true)
+        show(Core.here.value, starting = true)
         return START_NOT_STICKY
     }
 
@@ -176,7 +179,7 @@ class PlaybackService : Service() {
         if (resting?.isActive == true) return
         resting = scope.launch {
             delay(10 * 60_000L)
-            if (Core.player.value.playing) return@launch
+            if (Core.here.value.playing) return@launch
             Core.send("Save")
             leaveFocus()
             if (foreground) stopForeground(STOP_FOREGROUND_DETACH)
@@ -199,7 +202,7 @@ class PlaybackService : Service() {
                     PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or
                     PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_SEARCH,
             )
-            .setState(now, (Core.position() * 1000).toLong(), if (state.playing && state.moving) 1f else 0f)
+            .setState(now, (Core.herePosition() * 1000).toLong(), if (state.playing && state.moving) 1f else 0f)
             .addCustomAction(LIKE, if (liked) "Remove like" else "Like", if (liked) R.drawable.ic_thumbs_up_fill else R.drawable.ic_thumbs_up)
             .addCustomAction(SHUFFLE, if (state.shuffle) "Shuffle off" else "Shuffle", R.drawable.ic_shuffle)
             .build()
@@ -238,7 +241,7 @@ class PlaybackService : Service() {
             val request = ImageRequest.Builder(this@PlaybackService).data(url).allowHardware(false).build()
             val image = (SingletonImageLoader.get(this@PlaybackService).execute(request) as? SuccessResult)?.image ?: return@launch
             art = url to image.toBitmap()
-            show(Core.player.value)
+            show(Core.here.value)
         }
     }
 
@@ -258,7 +261,7 @@ class PlaybackService : Service() {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focused = true
-                if (interrupted && !Core.player.value.playing) Core.send("TogglePlay")
+                if (interrupted && !Core.here.value.playing) Core.sendHere("TogglePlay")
                 interrupted = false
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
@@ -267,7 +270,7 @@ class PlaybackService : Service() {
                 pause()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                interrupted = Core.player.value.playing
+                interrupted = Core.here.value.playing
                 pause()
             }
             // A notification's sound: Android turns the music down itself.
@@ -275,33 +278,33 @@ class PlaybackService : Service() {
     }
 
     private fun pause() {
-        if (Core.player.value.playing) Core.send("TogglePlay")
+        if (Core.here.value.playing) Core.sendHere("TogglePlay")
     }
 
     private fun like() {
-        val state = Core.player.value
+        val state = Core.here.value
         val id = state.track?.videoId ?: return
         Core.sendAll("Rate", id, if (state.like == Like.Liked) "None" else "Like")
     }
 
     private val callback = object : MediaSession.Callback() {
         override fun onPlay() {
-            if (!Core.player.value.playing) Core.send("TogglePlay")
+            if (!Core.here.value.playing) Core.sendHere("TogglePlay")
         }
 
         override fun onPause() = pause()
         override fun onStop() = pause()
-        override fun onSkipToNext() = Core.send("Next")
-        override fun onSkipToPrevious() = Core.send("Previous")
-        override fun onSeekTo(pos: Long) = Core.send("Seek", pos / 1000.0)
+        override fun onSkipToNext() = Core.sendHere("Next")
+        override fun onSkipToPrevious() = Core.sendHere("Previous")
+        override fun onSeekTo(pos: Long) = Core.sendHere("Seek", pos / 1000.0)
         override fun onPlayFromSearch(query: String?, extras: Bundle?) {
-            if (query.isNullOrBlank()) onPlay() else Core.send("PlaySong", "query" to query, "artist" to null)
+            if (query.isNullOrBlank()) onPlay() else Core.sendHere("PlaySong", JsonObject(mapOf("query" to JsonPrimitive(query), "artist" to JsonNull)))
         }
 
         override fun onCustomAction(action: String, extras: Bundle?) {
             when (action) {
                 LIKE -> like()
-                SHUFFLE -> Core.send("ToggleShuffle")
+                SHUFFLE -> Core.sendHere("ToggleShuffle")
             }
         }
     }
@@ -309,7 +312,7 @@ class PlaybackService : Service() {
     /** Swiped away: the music carries on; with none playing, the app goes. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         Core.send("Save")
-        if (!Core.player.value.playing) stopSelf()
+        if (!Core.here.value.playing) stopSelf()
     }
 
     override fun onDestroy() {

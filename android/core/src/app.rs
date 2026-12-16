@@ -375,14 +375,9 @@ pub struct App {
     pub together: crate::together::Together,
     /// The account's other devices (src/devices).
     pub devices: crate::devices::Devices,
-    /// What they were last told plays here: the song, whether it moved,
-    /// where, the volume, and when.
-    devices_sent: Option<(String, bool, f64, f32, Instant)>,
-    /// The device the player bar is connected to (Spotify's way), if not
-    /// this one: it shows and controls what plays there.
-    pub device_watch: Option<String>,
-    /// Something started here while connected, to go there once found.
-    device_handoff: Option<String>,
+    /// The player bar's connection to another of them, if any, and what
+    /// they were last told plays here.
+    link: devices::Link,
     /// Hosting: what the room was last told (the song, whether it moved,
     /// where, and when).
     together_sent: Option<(String, bool, f64, Instant)>,
@@ -565,9 +560,7 @@ impl App {
             full_tab: SideTab::UpNext,
             together,
             devices,
-            devices_sent: None,
-            device_watch: None,
-            device_handoff: None,
+            link: devices::Link::default(),
             together_sent: None,
             together_status: None,
             together_resync: Instant::now(),
@@ -1231,6 +1224,7 @@ impl App {
                     self.pending_queue = None;
                 }
                 match result {
+                    Ok(tracks) if !tracks.is_empty() && self.send_new(&tracks, 0, title.clone(), false) => {}
                     Ok(tracks) if !tracks.is_empty() => {
                         let shuffle = self.queue.shuffle;
                         let start = if shuffle { fastrand::usize(..tracks.len()) } else { 0 };
@@ -1437,6 +1431,9 @@ impl App {
                             watch: true,
                             title,
                         };
+                        if self.send_new(&watch.tracks, start, source.title.clone(), false) {
+                            return;
+                        }
                         self.radio_dry = false;
                         self.queue.replace(watch.tracks, start, source);
                         self.start_current(0.0);
@@ -3155,7 +3152,9 @@ impl App {
             | Action::TogetherLock(_)
             | Action::TogetherPicture(_)
             | Action::TogetherAutoJoin(_) => self.apply_together(action),
-            Action::DeviceControl(..) | Action::PlayOn(_) | Action::SetDevices(_) => self.apply_devices(action),
+            Action::DeviceControl(..) | Action::Connect(_) | Action::Disconnect | Action::MoveTo(_) | Action::SetDevices(_) => {
+                self.apply_devices(action)
+            }
             Action::Navigate(route) => self.navigate(route),
             Action::Back => {
                 self.full_view = false;
@@ -3186,7 +3185,7 @@ impl App {
                 start,
                 source,
             } => {
-                if tracks.is_empty() {
+                if tracks.is_empty() || self.send_new(&tracks, start, source.title.clone(), false) {
                     return;
                 }
                 self.pending_queue = None;
@@ -3202,12 +3201,18 @@ impl App {
                 self.backend.send(Request::FindSong { seq, query, artist });
             }
             Action::PlayTrack(track) if track.is_local() => {
+                if self.send_new(std::slice::from_ref(&track), 0, None, false) {
+                    return;
+                }
                 // No radio follows a song on this PC.
                 self.pending_queue = None;
                 self.queue.replace(vec![track], 0, Source::default());
                 self.start_current(0.0);
             }
             Action::PlayTrack(track) => {
+                if self.send_new(std::slice::from_ref(&track), 0, None, true) {
+                    return;
+                }
                 self.pending_queue = None;
                 self.radio_dry = false;
                 let video_id = track.video_id.clone();
@@ -3234,6 +3239,9 @@ impl App {
             }
             Action::Prewarm(track) => self.prewarm(&track),
             Action::StartRadio(track) if track.is_local() => {
+                if self.send_new(std::slice::from_ref(&track), 0, None, false) {
+                    return;
+                }
                 if track.artists.is_empty() {
                     self.toast("A radio needs the song's artist, and this file doesn't say", ToastKind::Info);
                     return;
@@ -3284,7 +3292,8 @@ impl App {
                 shuffle,
                 title,
             } => {
-                if shuffle != self.queue.shuffle {
+                // For another device, its own shuffle is set instead.
+                if shuffle != self.queue.shuffle && !self.sending_away() {
                     self.queue.set_shuffle(shuffle);
                     self.settings.shuffle = shuffle;
                 }

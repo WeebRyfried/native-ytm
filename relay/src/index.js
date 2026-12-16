@@ -509,6 +509,8 @@ export class Devices extends DurableObject {
       pos: Math.max(0, Number(message.pos) || 0),
       playing: !!message.playing,
       volume: Math.min(1, Math.max(0, Number(message.volume) || 0)),
+      shuffle: !!message.shuffle,
+      repeat: ["Off", "All", "One"].includes(message.repeat) ? message.repeat : "Off",
       s: Date.now(),
     };
     await this.ctx.storage.put("state:" + me.id, state);

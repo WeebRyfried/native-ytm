@@ -292,6 +292,10 @@ static PLAY_LOCAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// seek is done), minimise the window (1) or close it to the tray (2).
 static OUT_OF_SIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// `connect:ID` in NATIVE_YTM_ROUTE: connect the bar to that device once
+/// it is about.
+static CONNECT_TO: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// `localradio:N`: start a radio from the Nth song on this PC, the same way.
 static RADIO_LOCAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -336,6 +340,10 @@ fn dev_route(app: &mut App) {
             }
             "localradio" => {
                 RADIO_LOCAL.store(arg.parse::<usize>().unwrap_or(0) + 1, std::sync::atomic::Ordering::Relaxed);
+                continue;
+            }
+            "connect" => {
+                *CONNECT_TO.lock().unwrap() = Some(arg.to_owned());
                 continue;
             }
             "localalbum" => {
@@ -521,6 +529,13 @@ impl eframe::App for Window {
         } else {
             self.minimized_at = None;
             self.minimized_released = false;
+        }
+        if let Ok(mut connect) = CONNECT_TO.lock()
+            && let Some(id) = connect.clone()
+            && self.app.devices.get(&id).is_some()
+        {
+            *connect = None;
+            self.app.actions.push(native_ytm::model::Action::Connect(id));
         }
         let local = PLAY_LOCAL.load(Ordering::Relaxed);
         if local > 0 && !self.app.local.songs().is_empty() {

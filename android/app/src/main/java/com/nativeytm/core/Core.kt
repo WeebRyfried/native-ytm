@@ -37,6 +37,7 @@ object Native {
     @JvmStatic external fun start(host: Host, config: String, cache: String, programs: String, rate: Int, utcOffset: Int)
     @JvmStatic external fun dispatch(json: String): String?
     @JvmStatic external fun position(): Double
+    @JvmStatic external fun herePosition(): Double
     @JvmStatic external fun online(online: Boolean)
     @JvmStatic external fun spectrum(out: FloatArray, playing: Boolean): Boolean
     @JvmStatic external fun render(out: FloatArray)
@@ -64,7 +65,11 @@ object Core {
         return flow
     }
 
+    /** What the player bar shows: this device's music, or the one it is connected to. */
     val player = slice("player", PlayerState())
+
+    /** What plays on this device itself, whatever the bar shows: for the notification. */
+    val here = slice("here", PlayerState())
     val queue = slice("queue", QueueState())
     val page = slice("page", PageState())
     val search = slice("search", SearchState())
@@ -98,8 +103,11 @@ object Core {
         }
     }
 
-    /** Where the song playing is, in seconds. Cheap: for every frame. */
+    /** Where the bar's song is, in seconds. Cheap: for every frame. */
     fun position(): Double = Native.position()
+
+    /** Where the song playing on this device is. */
+    fun herePosition(): Double = Native.herePosition()
 
     // ---- Asking ----------------------------------------------------------------
 
@@ -116,6 +124,11 @@ object Core {
     fun send(action: String, value: Target) = send(action, value.toJson())
     fun send(action: String, value: Route) = send(action, RouteSerializer.toJson(value))
     fun send(action: String, value: Enum<*>) = send(action, JsonPrimitive(value.name))
+
+    /** An action for this device itself, not the one the bar is connected to: `sendHere("TogglePlay")`. */
+    fun sendHere(action: String) = raw(JsonObject(mapOf("Here" to JsonPrimitive(action))))
+    fun sendHere(action: String, value: JsonElement) = raw(JsonObject(mapOf("Here" to JsonObject(mapOf(action to value)))))
+    fun sendHere(action: String, value: Number) = sendHere(action, JsonPrimitive(value))
 
     /** One that takes several without names: `sendAll("SavePlaylist", id, true)`. */
     fun sendAll(action: String, vararg values: Any?) = send(action, JsonArray(values.map(::element)))

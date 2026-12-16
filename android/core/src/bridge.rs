@@ -47,6 +47,9 @@ pub enum Ui {
     Link(String),
     FoldersChanged,
     Save,
+    /// An action for this device itself, whatever the bar is connected to:
+    /// from the notification, the headphones, a call.
+    Here(Box<Action>),
 }
 
 #[derive(Deserialize)]
@@ -64,9 +67,13 @@ struct Running {
 
 /// What the interface reads on every frame, without waiting for the loop.
 struct Live {
-    /// Where the song was, when that was, and whether it is moving.
+    /// Where the bar's song was, when that was, and whether it is moving:
+    /// here, or on the device the bar is connected to.
     position: Mutex<(f64, Instant)>,
     moving: AtomicBool,
+    /// The same of what plays here.
+    here: Mutex<(f64, Instant)>,
+    here_moving: AtomicBool,
     scope: Mutex<Option<Arc<crate::visualiser::Scope>>>,
     analyser: Mutex<(crate::visualiser::Analyser, Instant)>,
     focus: Mutex<crate::visualiser::Focus>,
@@ -81,6 +88,8 @@ pub fn start() {
     let live = Arc::new(Live {
         position: Mutex::new((0.0, Instant::now())),
         moving: AtomicBool::new(false),
+        here: Mutex::new((0.0, Instant::now())),
+        here_moving: AtomicBool::new(false),
         scope: Mutex::new(None),
         analyser: Mutex::new((Default::default(), Instant::now())),
         focus: Mutex::default(),
@@ -104,8 +113,12 @@ pub fn start() {
             // Here, or on the device the bar is connected to.
             let playing = app.bar_playing();
             *live.position.lock() = (app.bar_position(), Instant::now());
-            let moving = if app.remote().is_some() { playing } else { app.player.status().state == crate::player::State::Playing };
+            let moving_here = app.player.status().state == crate::player::State::Playing;
+            let moving = if app.remote().is_some() { playing } else { moving_here };
             live.moving.store(moving, Ordering::Relaxed);
+            *live.here.lock() = (app.position(), Instant::now());
+            live.here_moving.store(moving_here, Ordering::Relaxed);
+            let playing = playing || app.playing();
             *live.focus.lock() = app.settings.visualiser_focus;
             app.player.scope().on.store(app.settings.visualiser && app.window_focused, Ordering::Relaxed);
             teller.tell(&mut app);
@@ -147,6 +160,15 @@ pub fn position() -> f64 {
     let live = &running.live;
     let (position, at) = *live.position.lock();
     let moved = if live.moving.load(Ordering::Relaxed) { at.elapsed().as_secs_f64().min(2.5) } else { 0.0 };
+    position + moved
+}
+
+/// Where the song playing on this device is: for the notification.
+pub fn here_position() -> f64 {
+    let Some(running) = RUNNING.get() else { return 0.0 };
+    let live = &running.live;
+    let (position, at) = *live.here.lock();
+    let moved = if live.here_moving.load(Ordering::Relaxed) { at.elapsed().as_secs_f64().min(2.5) } else { 0.0 };
     position + moved
 }
 
@@ -208,6 +230,7 @@ fn apply(app: &mut App, ui: Ui) {
         Ui::TogetherDraft(text) => app.together.draft = text,
         Ui::Link(link) => open_link(app, link.trim()),
         Ui::FoldersChanged => crate::watch::changed(),
+        Ui::Here(action) => app.local_action(*action),
         Ui::Save => {
             app.save_session();
             app.save_settings();
@@ -275,7 +298,14 @@ impl Teller {
 
     fn tell(&mut self, app: &mut App) {
         let touched = std::mem::take(&mut app.touched);
-        self.send("player", &player(app));
+        // The bar's (here, or the device connected to), and this device's
+        // own for the notification.
+        let here = player(app);
+        match remote_player(app) {
+            Some(bar) => self.send("player", &bar),
+            None => self.send("player", &here),
+        }
+        self.send("here", &here);
         self.send("toasts", &json!(app.toasts.iter().map(|t| json!({ "text": t.text, "kind": t.kind })).collect::<Vec<_>>()));
         self.theme(app);
         self.lyrics(app);
@@ -444,27 +474,32 @@ fn marks(app: &App) -> Value {
     Value::Object(app.offline.iter().map(|(id, m)| (id.clone(), mark(m))).collect())
 }
 
+/// Connected to another device: its song, the controls going there.
+fn remote_player(app: &App) -> Option<Value> {
+    let device = app.remote()?;
+    let track = app.bar_track().cloned();
+    let playing = app.bar_playing();
+    Some(json!({
+        "track": track,
+        "title": track.as_ref().map(|t| t.title.clone()),
+        "artist": track.as_ref().map(Track::artist_line),
+        "playing": playing,
+        "busy": app.bar_busy(),
+        "moving": playing,
+        "duration": app.bar_duration(),
+        "position": if playing { None } else { Some(app.bar_position()) },
+        "shuffle": app.bar_shuffle(),
+        "repeat": app.bar_repeat(),
+        "device": device.name,
+        "device_kind": device.kind,
+        "reconnecting": !app.remote_live(),
+        "full_view": app.full_view,
+        "full_tab": app.full_tab,
+    }))
+}
+
+/// What plays here.
 fn player(app: &mut App) -> Value {
-    // Connected to another device: its song, the controls going there.
-    if let Some(device) = app.remote().cloned() {
-        let track = app.bar_track().cloned();
-        let playing = app.bar_playing();
-        return json!({
-            "track": track,
-            "title": track.as_ref().map(|t| t.title.clone()),
-            "artist": track.as_ref().map(Track::artist_line),
-            "playing": playing,
-            "moving": playing,
-            "duration": app.bar_duration(),
-            "position": if playing { None } else { Some(app.bar_position()) },
-            "shuffle": app.queue.shuffle,
-            "repeat": app.settings.repeat,
-            "device": device.name,
-            "device_kind": device.kind,
-            "full_view": app.full_view,
-            "full_tab": app.full_tab,
-        });
-    }
     let status = app.player.status();
     let track = app.current().cloned();
     let plays = track
@@ -607,14 +642,16 @@ fn together(app: &App) -> Value {
 }
 
 /// The account's other devices: each with what it plays, where it was and
-/// when (this phone's clock, ms), for the interface to move on from; and
-/// the one shown here, if any.
+/// when (this phone's clock, ms), for the interface to move on from, and
+/// whether it is away a moment; and the one the bar is connected to, if
+/// any (listed while away too).
 fn devices(app: &App) -> Value {
     let me = &app.devices.me;
-    let list: Vec<Value> = app
-        .devices
-        .list
-        .iter()
+    let connected = app.remote();
+    let away = connected.filter(|c| app.devices.get(&c.id).is_none());
+    let list: Vec<Value> = away
+        .into_iter()
+        .chain(app.devices.list.iter())
         .map(|d| {
             let (pos, at) = app.devices.anchor(d).unwrap_or((0.0, 0));
             let state = d.state.as_ref();
@@ -623,6 +660,7 @@ fn devices(app: &App) -> Value {
                 "track": state.and_then(|s| s.track.clone()),
                 "playing": state.is_some_and(|s| s.playing),
                 "pos": pos, "at": at,
+                "away": !app.devices.online || app.devices.get(&d.id).is_none(),
             })
         })
         .collect();
@@ -630,7 +668,8 @@ fn devices(app: &App) -> Value {
         "on": app.devices.joined(),
         "me": { "id": me.id, "name": me.name, "kind": me.kind },
         "list": list,
-        "shown": app.device_shown().map(|d| d.id.clone()),
+        "connected": connected.map(|d| d.id.clone()),
+        "suggested": app.device_suggested().map(|d| d.id.clone()),
     })
 }
 

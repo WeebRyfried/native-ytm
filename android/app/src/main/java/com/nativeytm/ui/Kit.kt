@@ -373,13 +373,13 @@ class MenuScope(private val column: ColumnScope, private val close: () -> Unit) 
         Text(text, style = regular(15.0), color = look.text)
     }
 
-    /** An entry with a second line under it; the one in use in the accent. */
+    /** An entry with a second line under it; the one in use in the accent. With [button], a small one at its end of its own. */
     @Composable
-    fun Entry(@DrawableRes icon: Int, text: String, line: String, active: Boolean, onClick: () -> Unit) = Row(
+    fun Entry(@DrawableRes icon: Int, text: String, line: String, active: Boolean, button: Pair<String, () -> Unit>? = null, onClick: () -> Unit) = Row(
         Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button) { close(); onClick() }
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .padding(start = 24.dp, end = if (button != null) 16.dp else 24.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -389,6 +389,15 @@ class MenuScope(private val column: ColumnScope, private val close: () -> Unit) 
             Text(text, style = medium(15.0), color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line.isNotEmpty()) Text(line, style = regular(13.0), color = look.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (button != null) Text(
+            button.first,
+            Modifier
+                .clip(CircleShape)
+                .background(white(28))
+                .clickable(role = Role.Button) { this@MenuScope.close(); button.second() }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            style = medium(13.0), color = look.text, maxLines = 1,
+        )
     }
 
     /** One of a few choices, the one made ticked. */

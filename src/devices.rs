@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::model::Track;
+use crate::settings::Repeat;
+
+/// How long the list is kept with the relay out of reach.
+const KEPT_OFFLINE: Duration = Duration::from_secs(20);
+/// How long a device that left is waited for.
+const KEPT_LEFT: Duration = Duration::from_secs(30);
 
 /// What sort of device, for its icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +49,10 @@ pub struct Playing {
     #[serde(default)]
     pub volume: f32,
     #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub repeat: Repeat,
+    #[serde(default)]
     pub s: i64,
 }
 
@@ -56,12 +66,25 @@ pub enum Cmd {
     Previous,
     Seek { to: f64 },
     Volume { to: f32 },
+    Shuffle { on: bool },
+    Repeat { to: Repeat },
     /// Hand the music over to this device (`id`): it gets a `Take`, and the
     /// one handing over stops.
     HandTo { id: String },
-    /// Play these (the first now, from `pos`; the rest next), as handed
-    /// over from another device.
-    Take { tracks: Vec<Track>, pos: f64, playing: bool },
+    /// Play these (the first now, from `pos`; the rest next): handed over
+    /// from another device, or started there for this one. `radio`: one
+    /// song, its radio to follow; `title`: what the queue is called.
+    Take {
+        tracks: Vec<Track>,
+        pos: f64,
+        playing: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        radio: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// Add these after the song playing (`next`), or at the end.
+    Add { tracks: Vec<Track>, next: bool },
 }
 
 /// From the app to the relay.
@@ -69,7 +92,7 @@ pub enum Cmd {
 #[serde(tag = "t", rename_all = "snake_case")]
 enum Out {
     Hello { id: String, name: String, kind: Kind, version: String },
-    State { track: Option<Track>, pos: f64, playing: bool, volume: f32 },
+    State { track: Option<Track>, pos: f64, playing: bool, volume: f32, shuffle: bool, repeat: Repeat },
     Control { to: String, cmd: Cmd },
     Ping { c: i64 },
 }
@@ -151,6 +174,12 @@ pub struct Devices {
     pub list: Vec<Device>,
     /// Connected to the relay right now.
     pub online: bool,
+    /// When the connection to the relay dropped: the list is kept a while,
+    /// as it most often comes straight back.
+    offline_since: Option<Instant>,
+    /// Devices that left a moment ago, and when: a phone changing networks
+    /// comes back within seconds, and the bar connected to it waits.
+    left: Vec<(Device, Instant)>,
     /// The account this is connected for (`account_key`) and where.
     joined: Option<(String, String)>,
     link: Option<UnboundedSender<Out>>,
@@ -165,7 +194,20 @@ pub struct Devices {
 impl Devices {
     pub fn new(runtime: tokio::runtime::Handle, me: Me, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let (sender, events) = channel();
-        Self { me, list: Vec::new(), online: false, joined: None, link: None, events, sender, offset: None, runtime, wake }
+        Self {
+            me,
+            list: Vec::new(),
+            online: false,
+            offline_since: None,
+            left: Vec::new(),
+            joined: None,
+            link: None,
+            events,
+            sender,
+            offset: None,
+            runtime,
+            wake,
+        }
     }
 
     /// Connects for this account at this relay (none: lets go), unless it
@@ -177,7 +219,9 @@ impl Devices {
         // Dropping the old sender closes its socket.
         self.link = None;
         self.list.clear();
+        self.left.clear();
         self.online = false;
+        self.offline_since = None;
         self.offset = None;
         self.joined = at.clone();
         // What the old connection still says is not for the new one.
@@ -211,25 +255,51 @@ impl Devices {
                 Event::Connected => {
                     // The relay says who is there in its welcome.
                     self.online = true;
+                    self.offline_since = None;
                     out.push(Happened::Changed);
                 }
-                Event::Reconnecting | Event::Stopped => {
+                Event::Reconnecting => {
+                    // Kept as they were for now: most drops are a moment.
                     self.online = false;
+                    self.offline_since.get_or_insert_with(Instant::now);
+                    out.push(Happened::Changed);
+                }
+                Event::Stopped => {
+                    self.online = false;
+                    self.offline_since = None;
                     self.list.clear();
+                    self.left.clear();
                     out.push(Happened::Changed);
                 }
                 Event::Message(message) => match message {
                     In::Welcome { devices } => {
-                        self.list = devices.into_iter().map(Device::from).collect();
+                        let devices: Vec<Device> = devices.into_iter().map(Device::from).collect();
+                        // Those gone while this one was away left too.
+                        let now = Instant::now();
+                        for gone in self.list.drain(..).filter(|d| !devices.iter().any(|n| n.id == d.id)) {
+                            self.left.push((gone, now));
+                        }
+                        self.left.retain(|(d, _)| !devices.iter().any(|n| n.id == d.id));
+                        self.list = devices;
                         out.push(Happened::Changed);
                     }
                     In::Joined { device } => {
+                        let mut device = Device::from(device);
+                        // Back after a moment: as it was until it says.
+                        if let Some(i) = self.left.iter().position(|(d, _)| d.id == device.id) {
+                            let (was, _) = self.left.remove(i);
+                            device.state = device.state.or(was.state);
+                        }
                         self.list.retain(|d| d.id != device.id);
-                        self.list.push(device.into());
+                        self.list.push(device);
                         out.push(Happened::Changed);
                     }
                     In::Left { id } => {
-                        self.list.retain(|d| d.id != id);
+                        if let Some(i) = self.list.iter().position(|d| d.id == id) {
+                            let gone = self.list.remove(i);
+                            self.left.retain(|(d, _)| d.id != id);
+                            self.left.push((gone, Instant::now()));
+                        }
                         out.push(Happened::Changed);
                     }
                     In::State { id, state } => {
@@ -249,12 +319,29 @@ impl Devices {
                 },
             }
         }
+        // Out of reach for long, or gone for good: no longer listed.
+        if self.offline_since.is_some_and(|at| at.elapsed() > KEPT_OFFLINE) && !self.list.is_empty() {
+            self.left.clear();
+            self.list.clear();
+            out.push(Happened::Changed);
+        }
+        let before = self.left.len();
+        self.left.retain(|(_, at)| at.elapsed() <= KEPT_LEFT);
+        if self.left.len() != before {
+            out.push(Happened::Changed);
+        }
         out
     }
 
+    /// A device that left a moment ago and may yet come back.
+    pub fn lost(&self, id: &str) -> Option<&Device> {
+        self.left.iter().find(|(d, _)| d.id == id).map(|(d, _)| d)
+    }
+
     /// Tells the others what this one plays.
-    pub fn publish(&self, track: Option<Track>, pos: f64, playing: bool, volume: f32) {
-        self.send(Out::State { track, pos, playing, volume });
+    pub fn publish(&self, state: Playing) {
+        let Playing { track, pos, playing, volume, shuffle, repeat, .. } = state;
+        self.send(Out::State { track, pos, playing, volume, shuffle, repeat });
     }
 
     pub fn control(&self, to: &str, cmd: Cmd) {
@@ -300,8 +387,16 @@ impl Devices {
     pub fn assume(&mut self, id: &str, track: Option<Track>, pos: f64, playing: bool) {
         let s = now_ms() + self.offset.unwrap_or(0);
         if let Some(device) = self.list.iter_mut().find(|d| d.id == id) {
-            let volume = device.state.as_ref().map_or(1.0, |st| st.volume);
-            device.state = Some(Playing { track, pos, playing, volume, s });
+            let was = device.state.take().unwrap_or_default();
+            device.state = Some(Playing { track, pos, playing, s, ..was });
+        }
+    }
+
+    /// A device's shuffle or repeat as just set from here.
+    pub fn assume_order(&mut self, id: &str, shuffle: Option<bool>, repeat: Option<Repeat>) {
+        if let Some(state) = self.list.iter_mut().find(|d| d.id == id).and_then(|d| d.state.as_mut()) {
+            state.shuffle = shuffle.unwrap_or(state.shuffle);
+            state.repeat = repeat.unwrap_or(state.repeat);
         }
     }
 
@@ -515,14 +610,64 @@ mod tests {
     }
 
     #[test]
+    fn the_new_commands_read_and_the_old_still_do() {
+        let take = Cmd::Take { tracks: vec![], pos: 0.0, playing: true, radio: false, title: None };
+        assert_eq!(serde_json::to_string(&take).unwrap(), r#"{"do":"take","tracks":[],"pos":0.0,"playing":true}"#);
+        // As 0.5.7 sends it.
+        let old: Cmd = serde_json::from_str(r#"{"do":"take","tracks":[],"pos":3.0,"playing":false}"#).unwrap();
+        assert!(matches!(old, Cmd::Take { radio: false, title: None, .. }));
+        let repeat: Cmd = serde_json::from_str(r#"{"do":"repeat","to":"All"}"#).unwrap();
+        assert_eq!(repeat, Cmd::Repeat { to: Repeat::All });
+        let add: Cmd = serde_json::from_str(r#"{"do":"add","tracks":[],"next":true}"#).unwrap();
+        assert!(matches!(add, Cmd::Add { next: true, .. }));
+        // A state from 0.5.7, without shuffle or repeat.
+        let state: Playing = serde_json::from_str(r#"{"track":null,"pos":1.0,"playing":true,"volume":1.0,"s":5}"#).unwrap();
+        assert!(!state.shuffle && state.repeat == Repeat::Off);
+    }
+
+    #[test]
+    fn a_device_away_a_moment_is_waited_for() {
+        let (runtime, me) = (tokio::runtime::Runtime::new().unwrap(), Me { id: "me".into(), name: "Me".into(), kind: Kind::Phone });
+        let mut devices = Devices::new(runtime.handle().clone(), me, Arc::new(|| {}));
+        let info = |id: &str| Info {
+            id: id.into(),
+            name: id.into(),
+            kind: Kind::Tablet,
+            version: None,
+            state: Some(Playing { playing: true, ..Playing::default() }),
+        };
+        let tell = |devices: &mut Devices, event: Event| {
+            devices.sender.send(event).unwrap();
+            devices.poll();
+        };
+        tell(&mut devices, Event::Connected);
+        tell(&mut devices, Event::Message(In::Welcome { devices: vec![info("tab")] }));
+        assert!(devices.get("tab").is_some());
+        tell(&mut devices, Event::Message(In::Left { id: "tab".into() }));
+        assert!(devices.get("tab").is_none());
+        assert!(devices.lost("tab").is_some());
+        // Back: as it was until it says otherwise.
+        tell(&mut devices, Event::Message(In::Joined { device: Info { state: None, ..info("tab") } }));
+        assert!(devices.lost("tab").is_none());
+        assert!(devices.get("tab").and_then(|d| d.state.as_ref()).is_some_and(|s| s.playing));
+        // This one's own connection drops: the list stays for now.
+        tell(&mut devices, Event::Reconnecting);
+        assert!(!devices.online && devices.get("tab").is_some());
+        // Back, and the tablet went meanwhile.
+        tell(&mut devices, Event::Connected);
+        tell(&mut devices, Event::Message(In::Welcome { devices: vec![] }));
+        assert!(devices.get("tab").is_none() && devices.lost("tab").is_some());
+    }
+
+    #[test]
     fn where_a_device_is_now() {
         let (runtime, me) = (tokio::runtime::Runtime::new().unwrap(), Me { id: "me".into(), name: "Me".into(), kind: Kind::Phone });
         let devices = Devices::new(runtime.handle().clone(), me, Arc::new(|| {}));
         let track = Track { video_id: "x".into(), title: "x".into(), duration: Some(100), ..Track::default() };
         let mut device = Device { id: "pc".into(), name: "PC".into(), kind: Kind::Computer, version: None, state: None };
-        device.state = Some(Playing { track: Some(track.clone()), pos: 10.0, playing: false, volume: 1.0, s: now_ms() - 5000 });
+        device.state = Some(Playing { track: Some(track.clone()), pos: 10.0, playing: false, volume: 1.0, s: now_ms() - 5000, ..Playing::default() });
         assert_eq!(devices.position(&device), 10.0);
-        device.state = Some(Playing { track: Some(track), pos: 10.0, playing: true, volume: 1.0, s: now_ms() - 5000 });
+        device.state = Some(Playing { track: Some(track), pos: 10.0, playing: true, volume: 1.0, s: now_ms() - 5000, ..Playing::default() });
         assert!((devices.position(&device) - 15.0).abs() < 0.5);
     }
 }

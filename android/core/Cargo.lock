@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "native-ytm-core"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "android_logger",
  "anyhow",

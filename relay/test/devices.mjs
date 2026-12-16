@@ -60,9 +60,10 @@ try {
   check("with what it plays, and when", seen?.state?.track?.video_id === "dQw4w9WgXcQ" && seen.state.playing && seen.state.pos === 12.5 && seen.state.s > 0);
   check("the first hears it join", (await pc.next("joined")).device.name === "Galaxy Tab S7+");
 
-  pc.send({ t: "state", track: { video_id: "dQw4w9WgXcQ" }, pos: 20, playing: false, volume: 0.8 });
+  pc.send({ t: "state", track: { video_id: "dQw4w9WgXcQ" }, pos: 20, playing: false, volume: 0.8, shuffle: true, repeat: "One" });
   const paused = await tab.next("state");
   check("a change reaches the others", paused.id === "pc-0000000001" && !paused.state.playing && paused.state.pos === 20);
+  check("with its shuffle and repeat", paused.state.shuffle === true && paused.state.repeat === "One");
 
   tab.send({ t: "control", to: "pc-0000000001", cmd: { do: "toggle" } });
   const command = await pc.next("control");
