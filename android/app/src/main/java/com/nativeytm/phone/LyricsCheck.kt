@@ -11,8 +11,9 @@ import android.view.Window
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.nativeytm.core.Core
-import com.nativeytm.core.SideTab
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import com.nativeytm.ui.player.lyricsInSight
 import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -21,17 +22,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Better Lyrics' server asks for a Cloudflare check before it answers: its
  * own check page, run here in a web view. Most times it passes unseen; when
- * Cloudflare wants a tap, the page comes up for the person to give it, but
- * only while they look at the lyrics and have none yet: otherwise it gives
- * up quietly, and the other sources' lyrics do. Nothing here solves or makes
- * up the check.
+ * Cloudflare wants a tap, the page comes up for the person to give it, once
+ * the lyrics are on screen (in the full player or beside the page) with the
+ * app in front. A pass lasts a day. Nothing here solves or makes up the
+ * check.
  */
 object LyricsCheck {
     /** How long the check may pass unseen before its page comes up. */
     private const val SHOW_AFTER = 5_000L
 
-    /** How long a shown check waits for a tap. */
+    /** How long a check waits, for the lyrics to be looked at and then for a tap. */
     private const val GIVE_UP_AFTER = 120L
+
+    /** How often a check that wants a tap looks again for the lyrics on screen. */
+    private const val LOOK_AGAIN = 1_000L
 
     private val busy = AtomicBoolean()
 
@@ -52,16 +56,13 @@ object LyricsCheck {
         private var web: WebView? = null
         private var dialog: Dialog? = null
 
-        private val show = Runnable {
+        private val show: Runnable = Runnable {
+            val view = web ?: return@Runnable
             val activity = Phone.activity
-            val view = web
-            if (activity == null || activity.isFinishing || view == null) {
-                said.offer(Result.failure(Exception("it wanted a tap with the app away")))
-                return@Runnable
-            }
-            val player = Core.player.value
-            if (!player.fullView || player.fullTab != SideTab.Lyrics || Core.lyrics.value.state == "ready") {
-                said.offer(Result.failure(Exception("it wanted a tap with the lyrics out of sight")))
+            val front = (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+            // Not over whatever else is on screen: it waits for the lyrics.
+            if (activity == null || activity.isFinishing || !front || !lyricsInSight()) {
+                main.postDelayed(show, LOOK_AGAIN)
                 return@Runnable
             }
             (view.parent as? ViewGroup)?.removeView(view)

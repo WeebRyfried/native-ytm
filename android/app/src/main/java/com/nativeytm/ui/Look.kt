@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.PlatformTextStyle
@@ -176,8 +177,12 @@ fun rememberWash(): ImageBitmap? {
     }
 }
 
-/** Over the whole of it, the square's proportions kept, its middle showing. */
-fun DrawScope.drawWash(wash: ImageBitmap, alpha: Float = 1f) {
+/**
+ * Over the whole of it, the square's proportions kept, its middle showing:
+ * the rest cut off, or it would show past the edges (over the app, as the
+ * full player is pulled down).
+ */
+fun DrawScope.drawWash(wash: ImageBitmap, alpha: Float = 1f) = clipRect {
     val side = maxOf(size.width, size.height)
     drawImage(
         wash,

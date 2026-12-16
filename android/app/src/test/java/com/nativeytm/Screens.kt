@@ -6,7 +6,9 @@ import android.media.AudioTrack
 import android.os.Looper
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nativeytm.core.Core
 import org.junit.Rule
@@ -149,6 +151,16 @@ class Screens {
                 // A tap on the first thing so called.
                 step.startsWith("tap ") -> rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(step.drop(4), substring = true))[0].performClick()
                 step.startsWith("wait ") -> run(step.drop(5).toLong())
+                // A finger put down at X Y (as parts of the screen) and moved down by PIXELS, still held.
+                step.startsWith("drag ") -> {
+                    val (x, y, by) = step.drop(5).split(" ").map(String::toFloat)
+                    rule.onRoot().performTouchInput {
+                        down(androidx.compose.ui.geometry.Offset(width * x, height * y))
+                        repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, by / 10)) }
+                    }
+                }
+                // The finger lifted.
+                step == "up" -> rule.onRoot().performTouchInput { up() }
                 // Anything else is a message for the engine, as it is.
                 else -> com.nativeytm.core.Native.dispatch(step)?.let { println("refused: $it") }
             }

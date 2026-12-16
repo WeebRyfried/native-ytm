@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -60,8 +61,13 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -153,13 +159,7 @@ fun NowPlaying(wide: Boolean) {
                         CloseButton(Modifier.padding(4.dp))
                         Text("Nothing is playing", Modifier.align(Alignment.Center), style = semibold(20.0), color = look.textDim)
                     }
-                    desktop -> Column(Modifier.fillMaxSize()) {
-                        Desktop(deck, player, track, open, Modifier.weight(1f).statusBarsPadding())
-                        Column(Modifier.background(if (look.washed) look.player.copy(alpha = 0.55f) else look.player)) {
-                            PlayerBar(wide = true, full = true)
-                            Spacer(Modifier.navigationBarsPadding())
-                        }
-                    }
+                    desktop -> DesktopWithBar(deck, player, track, open)
                     upright -> Upright(deck, player, track, seek, open, inside)
                     else -> OnItsSide(deck, player, track, seek, open, inside)
                 }
@@ -289,7 +289,7 @@ private fun hidePanel() {
 
 /** The seek bar, the transport, and under it, as far as it is not [away], the rest. The visualiser fades as far as a panel is [under] it. */
 @Composable
-private fun Controls(player: PlayerState, track: Track, seek: Seek, shade: Boolean, modifier: Modifier = Modifier, away: State<Float>? = null, under: State<Float>? = null) = Box(modifier) {
+private fun Controls(player: PlayerState, track: Track, seek: Seek, shade: Boolean, modifier: Modifier = Modifier, away: State<Float>? = null, under: State<Float>? = null) = Box(modifier.fillMaxWidth()) {
     val live = player.fullView
     Visualiser(
         // Gone while a panel is up: the queue and the lyrics are read through there.
@@ -454,6 +454,70 @@ private fun Modifier.roomy(deck: Deck) = layout { measurable, constraints ->
 }
 
 // ---- The desktop's ------------------------------------------------------------------------
+
+/** How tall the strip at the foot is that brings the bar back, over the system's own. */
+private val PULL_UP = 48.dp
+
+/** The bar's height as last laid out, for the gestures. */
+private class BarHeight(var px: Int = 0)
+
+/**
+ * The desktop's full view, with its bar at the foot. Pulled down, the bar
+ * goes away (and stays away, the next time too); pulled up from the foot, it
+ * comes back.
+ */
+@Composable
+private fun DesktopWithBar(deck: Deck, player: PlayerState, track: Track, open: Boolean) {
+    val context = LocalContext.current
+    val kept = remember { context.getSharedPreferences("player", Context.MODE_PRIVATE) }
+    val shown = remember { Animatable(if (kept.getBoolean("bar_hidden", false)) 0f else 1f) }
+    val bar = remember { BarHeight() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val system by rememberUpdatedState(WindowInsets.systemGestures.getBottom(density))
+    fun land(show: Boolean) {
+        kept.edit { putBoolean("bar_hidden", !show) }
+        scope.launch { shown.animateTo(if (show) 1f else 0f, tween(240, easing = settle)) }
+    }
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            swipes(
+                // Up and down only, from the bar, or with it away from the strip at the foot.
+                takes = { down, across ->
+                    val reach = maxOf(bar.px * shown.value, PULL_UP.toPx() + system)
+                    !across && bar.px > 0 && down.y >= size.height - reach
+                },
+                onMove = { _, by -> scope.launch { shown.snapTo((shown.value - by / bar.px).coerceIn(0f, 1f)) } },
+            ) { _, moved, speed ->
+                val quick = abs(speed) > 700.dp.toPx() && sign(speed) == sign(moved)
+                land(if (quick || abs(moved) > 32.dp.toPx()) moved < 0 else shown.value > 0.5f)
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Desktop(deck, player, track, open, Modifier.weight(1f).statusBarsPadding())
+            Column(
+                Modifier
+                    .layout { measurable, constraints ->
+                        // Down out of sight, the artwork taking the room.
+                        val whole = measurable.measure(constraints)
+                        bar.px = whole.height
+                        layout(whole.width, (whole.height * shown.value).roundToInt()) { whole.placeWithLayer(0, 0) { alpha = shown.value } }
+                    }
+                    .background(if (look.washed) look.player.copy(alpha = 0.55f) else look.player)
+                    .semantics { customActions = listOf(CustomAccessibilityAction("Hide the player bar") { land(false); true }) },
+            ) {
+                PlayerBar(wide = true, full = true)
+                Spacer(Modifier.navigationBarsPadding())
+            }
+        }
+        val away by remember { derivedStateOf { shown.value == 0f } }
+        if (away) Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(PULL_UP + with(density) { system.toDp() })
+                .semantics { onClick("Show the player bar") { land(true); true } },
+        )
+    }
+}
 
 /** The artwork with its titles, the tabs beside it, and the arrow between them that puts those away: one piece, centred. */
 @Composable

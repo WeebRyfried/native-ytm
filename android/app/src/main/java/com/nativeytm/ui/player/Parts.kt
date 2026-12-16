@@ -393,6 +393,13 @@ internal object Beside {
     var wide = false
 }
 
+/** Whether lyrics are on screen: the full player's panel, or the one beside the page. */
+internal fun lyricsInSight(): Boolean {
+    val (player, settings) = Core.player.value to Core.settings.value
+    return if (player.fullView) player.fullTab == SideTab.Lyrics && !settings.bool("full_art_only")
+    else Beside.wide && settings.bool("side_panel") && Beside.tab == SideTab.Lyrics
+}
+
 /** Shows a tab: the full player's (opened for it on a phone), or the panel's beside the page. */
 internal fun showTab(tab: SideTab) {
     if (!Core.player.value.fullView) {
