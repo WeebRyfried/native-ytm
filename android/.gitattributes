@@ -1,0 +1,8 @@
+# gradlew runs in a POSIX shell, gradlew.bat in cmd.
+gradlew text eol=lf
+*.bat text eol=crlf
+
+# Built elsewhere and bundled as they are.
+*.so binary
+*.jar binary
+app/src/main/assets/yt-dlp binary
