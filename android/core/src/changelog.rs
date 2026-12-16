@@ -1,5 +1,6 @@
 //! What changed in each version, for the note after an update: the
-//! changelog kept beside the code (CHANGELOG.md), built into the program,
+//! changelog kept beside the code (the desktop's CHANGELOG.md, one for
+//! both), built into the program,
 //! so it is there offline and covers every version skipped.
 
 /// One version's changes.
@@ -25,7 +26,7 @@ pub struct Shown {
 
 /// Every release in the changelog, newest first.
 pub fn releases() -> Vec<Release> {
-    parse(include_str!("../CHANGELOG.md"))
+    parse(include_str!("../../../CHANGELOG.md"))
 }
 
 /// Reads a changelog: a `## version — date` heading for each release, a

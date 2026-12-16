@@ -8,6 +8,19 @@ plugins {
 
 val ndk = "30.0.16248370"
 
+/**
+ * The version, the desktop's: one number for both, from its Cargo.toml. The
+ * engine's own (core/Cargo.toml, which its updater goes by) must say the same.
+ * Android's version code from it: 0.5.5 is 505, 1.2.3 is 10203.
+ */
+fun cargoVersion(file: File) = Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(file.readText())?.groupValues?.get(1)
+    ?: error("No version in $file")
+val appVersion = cargoVersion(rootProject.file("../Cargo.toml")).also { desktop ->
+    val engine = cargoVersion(rootProject.file("core/Cargo.toml"))
+    check(engine == desktop) { "core/Cargo.toml is at $engine, the desktop's Cargo.toml at $desktop: give them the same version" }
+}
+val appVersionCode = appVersion.split(".").map(String::toInt).let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
 /** Phones, and the emulator. `-Pabis=arm64-v8a` builds for one alone. */
 val targets = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
     .filterKeys { abi -> (findProperty("abis") as String?)?.split(",")?.contains(abi) ?: true }
@@ -21,8 +34,8 @@ android {
         applicationId = "com.nativeytm.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 504
-        versionName = "0.5.4"
+        versionCode = appVersionCode
+        versionName = appVersion
     }
 
     splits {
@@ -125,7 +138,7 @@ val engine = targets.map { (abi, triple) ->
         commandLine("cargo", "build", "--release", "--lib", "--target", triple)
         inputs.dir("$core/src")
         inputs.dir("$core/assets")
-        inputs.files("$core/Cargo.toml", "$core/Cargo.lock", "$core/CHANGELOG.md")
+        inputs.files("$core/Cargo.toml", "$core/Cargo.lock", rootProject.file("../CHANGELOG.md"))
         val built = File(core, "target/$triple/release/libnativeytm.so")
         val placed = engineOut.get().file("$abi/libnativeytm.so").asFile
         outputs.file(placed)
