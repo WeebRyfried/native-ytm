@@ -120,7 +120,8 @@ fun NowPlaying(wide: Boolean) {
         // shape.
         val desktop = wide && maxHeight >= 560.dp
         val upright = !desktop && maxHeight >= maxWidth
-        val open by rememberUpdatedState(panelOpen(settings.bool("full_art_only"), desktop))
+        // Another device's music has no tabs here: what plays next and the words are its own.
+        val open by rememberUpdatedState(panelOpen(settings.bool("full_art_only"), desktop) && player.device == null)
         val line by rememberUpdatedState(open && upright)
         KeepAwake(open && player.fullTab == SideTab.Lyrics && player.playing)
         Box(
@@ -157,7 +158,7 @@ fun NowPlaying(wide: Boolean) {
                 when {
                     track == null -> Box(inside) {
                         CloseButton(Modifier.padding(4.dp))
-                        Text("Nothing is playing", Modifier.align(Alignment.Center), style = semibold(20.0), color = look.textDim)
+                        Text(player.device?.let { "Nothing is playing on $it" } ?: "Nothing is playing", Modifier.align(Alignment.Center), style = semibold(20.0), color = look.textDim)
                     }
                     desktop -> DesktopWithBar(deck, player, track, open)
                     upright -> Upright(deck, player, track, seek, open, inside)
@@ -257,6 +258,7 @@ private fun Titles(deck: Deck, player: PlayerState, track: Track, modifier: Modi
             }
         }
         SongLinks(track, medium(17.0))
+        if (player.device != null) PlayingOn(player)
         QualityRow(player, plays)
     }
 }
@@ -313,7 +315,7 @@ private fun Controls(player: PlayerState, track: Track, seek: Seek, shade: Boole
         }
         val gone by remember(away) { derivedStateOf { away != null && away.value >= 1f } }
         if (!gone) Row(row.folded { 1f - (away?.value ?: 0f) }.height(MORE_ROW), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            if (!track.isLocal) {
+            if (!track.isLocal && player.device == null) {
                 DislikeButton(track, player.like)
                 LikeButton(track, player.like)
             }
@@ -335,7 +337,7 @@ private fun SongLine(player: PlayerState, track: Track, modifier: Modifier = Mod
         Text(player.title ?: track.title, Modifier.basicMarquee(iterations = 2), style = medium(15.0), color = look.text, maxLines = 1)
         Text(player.artist ?: track.artistLine, style = regular(13.0), color = look.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    if (!track.isLocal) LikeButton(track, player.like)
+    if (!track.isLocal && player.device == null) LikeButton(track, player.like)
     MoreButton(track, player.uid)
 }
 
@@ -535,7 +537,9 @@ private fun Desktop(deck: Deck, player: PlayerState, track: Track, open: Boolean
             }
             Titles(deck, player, track, Modifier.layoutId("titles"), big, plays = false)
             DeckView(deck, Modifier.layoutId("deck"))
-            IconButton(if (open) R.drawable.ic_chevron_right else R.drawable.ic_chevron_left, if (open) "Hide the tabs" else "Show the tabs", Modifier.layoutId("arrow"), 18.dp, look.textDim) {
+            // Another device's music has no tabs here: no arrow either.
+            val arrow = Modifier.layoutId("arrow").graphicsLayer { alpha = if (player.device != null) 0f else 1f }
+            IconButton(if (open) R.drawable.ic_chevron_right else R.drawable.ic_chevron_left, if (open) "Hide the tabs" else "Show the tabs", arrow, 18.dp, look.textDim, enabled = player.device == null) {
                 Core.send("ToggleFullArtOnly")
             }
             CloseButton(Modifier.layoutId("close"))

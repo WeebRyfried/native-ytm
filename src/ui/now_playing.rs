@@ -15,8 +15,13 @@ use crate::ui::{lyrics, side_panel, widgets};
 /// `chrome`: how much the buttons along the top show (in full screen they
 /// go with the bar while the mouse rests).
 pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome: f32) {
-    let track = app.current().cloned();
-    let deck = track.as_ref().map(|t| deal(app, ui, t.thumbnail.clone()));
+    // Connected to another device: what plays there, its artwork alone.
+    let remote = app.remote().map(|d| (d.name.clone(), d.kind, app.remote_live()));
+    let track = app.bar_track().cloned();
+    let deck = track.as_ref().map(|t| match remote {
+        Some(_) => Deck { front_url: t.thumbnail.clone(), ..Deck::default() },
+        None => deal(app, ui, t.thumbnail.clone()),
+    });
     let turning = deck.as_ref().and_then(|d| d.swap.as_ref()).map(|s| smooth(s.t));
     // Laid over the whole window, drawn in this view's part: the title
     // bar above carries on the same picture.
@@ -44,10 +49,14 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     }
 
     let Some(track) = track else {
+        let words = match &remote {
+            Some((name, ..)) => format!("Nothing is playing on {name}"),
+            None => "Nothing is playing".to_owned(),
+        };
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
         child.add_space(rect.height() * 0.4);
         child.vertical_centered(|ui| {
-            ui.label(RichText::new("Nothing is playing").font(theme::semibold(20.0)).color(theme::text_dim()));
+            ui.label(RichText::new(words).font(theme::semibold(20.0)).color(theme::text_dim()));
         });
         return;
     };
@@ -56,7 +65,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     let narrow = content.width() < 820.0;
     // The tabs slide away (the arrow between them and the artwork), and the
     // artwork grows into the middle.
-    let away = ui.ctx().animate_bool_with_time(egui::Id::new("full-art-only"), app.settings.full_art_only, 0.28);
+    let away = ui.ctx().animate_bool_with_time(egui::Id::new("full-art-only"), app.settings.full_art_only || remote.is_some(), 0.28);
     let away = theme::ease_out(away);
     let right_w = (if narrow { content.width() * 0.48 } else { (content.width() * 0.4).clamp(360.0, 560.0) }) * (1.0 - away);
     let gap = (if narrow { 32.0 } else { (content.width() * 0.07).clamp(56.0, 112.0) }) * (1.0 - away);
@@ -104,14 +113,26 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     if let Some(album) = &track.album {
         links.push(album.clone());
     }
-    let quality = app.stream_quality().map(str::to_owned);
-    let upgrade = app.upgrade.clone().filter(|u| u.token == app.current_token());
-    let warning = app.quality_warning();
+    let here = remote.is_none();
+    let quality = app.stream_quality().map(str::to_owned).filter(|_| here);
+    let upgrade = app.upgrade.clone().filter(|u| here && u.token == app.current_token());
+    let warning = app.quality_warning().filter(|_| here);
     let mut cx = app.cx();
     if links.is_empty() {
         widgets::clipped_label(&mut text, track.extra.as_deref().unwrap_or(""), theme::medium(17.0), theme::text_dim(), width, Sense::hover());
     } else {
         widgets::links(&mut text, &mut cx, &links, theme::medium(17.0), theme::text_dim(), width);
+    }
+    if let Some((name, kind, live)) = &remote {
+        text.add_space(6.0);
+        text.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let color = if *live { theme::accent_text() } else { theme::text_dim() };
+            let (spot, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), Sense::hover());
+            crate::ui::devices::icon(*kind).image(color, 16.0).paint_at(ui, spot);
+            let words = if *live { format!("Playing on {name}") } else { format!("Reconnecting to {name}\u{2026}") };
+            widgets::clipped_label(ui, &words, theme::medium(15.0), color, width - 24.0, Sense::hover());
+        });
     }
     if quality.is_some() || upgrade.is_some() || warning.is_some() {
         text.add_space(6.0);
@@ -130,7 +151,8 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
 
     // The arrow: in the gap beside the artwork, pointing at the tabs to put
     // them away; with them away, at the right edge, to bring them back.
-    {
+    // (Another device's music has no tabs here.)
+    if remote.is_none() {
         let shown_x = (art.right() + right.left()) / 2.0;
         let away_x = content.right() - 4.0;
         let x = shown_x + (away_x - shown_x) * away;

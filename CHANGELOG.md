@@ -4,6 +4,18 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.8 — 17 December 2026
+
+Your devices each play their own music now. Connect to one to control it, disconnect to come back, and move music between them only when you ask.
+
+- **Disconnect.** The × beside "Playing on …", or Disconnect in the devices list, gives the player bar back to this device. The other one plays on, so two devices can play different songs.
+- **No connecting by itself.** Opening the app no longer connects to whatever plays elsewhere. With nothing playing here, the bar shows what another device plays, with a Connect button.
+- **Move here.** In the devices list, Move here moves the bar's song to that device, with its queue and its place. Nothing else moves music.
+- **More of the controls go there.** While connected, shuffle, repeat and mute go to that device, songs you add go to its queue, and what you start plays there without touching this device's queue.
+- **Steadier.** A device that drops off for a moment (a phone changing networks) shows "Reconnecting…" and is picked up again. The bar lets go after half a minute, and says so.
+- **Full player.** On Windows it shows the connected device's song.
+- **This device's controls stay here.** The media keys, the Android notification, unplugged headphones and calls act on what plays on this device, not the one you're connected to.
+
 ## 0.5.7 — 17 December 2026
 
 Your devices, the way Spotify does them: one player bar, connected to whichever device you pick. And Last.fm's counts step aside when Last.fm won't give them.

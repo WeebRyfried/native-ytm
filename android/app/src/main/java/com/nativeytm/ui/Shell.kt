@@ -87,6 +87,7 @@ private val destinations = listOf(
 fun Shell() {
     val player by Core.player.collectAsStateWithLifecycle()
     val page by Core.page.collectAsStateWithLifecycle()
+    val devices by Core.devices.collectAsStateWithLifecycle()
     BackHandler(player.fullView || page.canGoBack) { if (player.fullView) Core.send("FullView", false) else Core.send("Back") }
     BoxWithConstraints(Modifier.fillMaxSize().background(look.bg)) {
         val wide = maxWidth >= WIDE
@@ -103,7 +104,7 @@ fun Shell() {
                 if (wide) SidePanel()
             }
             Column(Modifier.background(if (look.washed) look.player.copy(alpha = 0.55f) else look.player)) {
-                if (player.track != null) PlayerBar(wide)
+                if (player.track != null || player.device != null || devices.suggested != null) PlayerBar(wide)
                 if (wide || rail) Spacer(Modifier.navigationBarsPadding()) else BottomBar(page.route)
             }
         }

@@ -47,8 +47,11 @@ fn icon_w(size: f32) -> f32 {
 /// wide the right-hand group is then.
 fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
     let track = app.bar_track();
+    let remote = app.remote().is_some();
     let local = track.is_some_and(|t| t.is_local());
-    let song = track.is_some();
+    // Connected to another device with nothing playing there, the middle
+    // still says which.
+    let song = track.is_some() || remote || app.device_suggested().is_some();
     let lastfm = song && !local && app.lastfm.status() == crate::lastfm::Status::Connected && !crate::lastfm::reads_refused();
     // Each icon's width with its gap; none for one that isn't there at all.
     let gap_right = 2.0;
@@ -60,7 +63,7 @@ fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
     width[FULL_VIEW] = icon_w(19.0) + gap_right;
     width[TOGETHER] = icon_w(20.0) + gap_right;
     width[SLIDER] = 96.0 + 8.0 + gap_right;
-    width[DISLIKE] = if song && !local { icon_w(20.0) + gap_middle } else { 0.0 };
+    width[DISLIKE] = if track.is_some() && !local && !remote { icon_w(20.0) + gap_middle } else { 0.0 };
     width[REPEAT] = icon_w(20.0) + gap_right;
     width[SHUFFLE] = icon_w(20.0) + gap_right;
     width[LYRICS] = icon_w(20.0) + gap_right;
@@ -100,7 +103,10 @@ fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
 pub fn show(app: &mut App, ui: &mut Ui) {
     let rect = ui.max_rect();
     // Under the seek bar's line and knob, in the same layer: drawn first.
-    super::visualiser::paint(app, ui, &overlay(ui), rect);
+    // It hears this device: not with the bar on another.
+    if app.remote().is_none() {
+        super::visualiser::paint(app, ui, &overlay(ui), rect);
+    }
     seek_bar(app, ui, Rect::from_min_size(rect.min, vec2(rect.width(), SEEK_GRAB)));
     // The rest, centred below the line, with the same room above and below
     // the artwork.
@@ -139,6 +145,7 @@ fn overlay(ui: &Ui) -> egui::Painter {
 fn seek_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
     let duration = app.bar_duration();
     let here = app.remote().is_none();
+    let busy = app.bar_busy();
     let response = ui.interact(rect, ui.id().with("seek"), Sense::click_and_drag());
     let active = response.hovered() || response.dragged();
     // The line thickens and the knob grows in as the pointer comes.
@@ -149,7 +156,7 @@ fn seek_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
     let track = Rect::from_min_max(pos2(rect.left(), line_y - thickness / 2.0), pos2(rect.right(), line_y + thickness / 2.0));
     painter.rect_filled(track, CornerRadius::ZERO, Color32::from_white_alpha(28));
     let Some(duration) = duration.filter(|d| *d > 0.0) else {
-        if here && app.busy() {
+        if busy {
             // An indeterminate sweep while the song loads.
             let t = ui.input(|i| i.time) as f32;
             let w = rect.width() * 0.25;
@@ -226,7 +233,7 @@ fn transport(app: &mut App, ui: &mut Ui) {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let playing = app.bar_playing();
-    let busy = app.remote().is_none() && app.busy();
+    let busy = app.bar_busy();
     let fill = if response.hovered() { Color32::from_gray(225) } else { Color32::WHITE };
     ui.painter().circle_filled(rect.center(), 22.0, fill);
     if busy {
@@ -278,11 +285,16 @@ fn transport(app: &mut App, ui: &mut Ui) {
 }
 
 fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
+    // Connected to another device: said under the title, in the accent.
+    let remote = app.remote().map(|d| (d.name.clone(), d.kind, app.remote_live()));
     let Some(track) = app.bar_track().cloned() else {
+        if let Some(remote) = remote {
+            connected_idle(app, ui, remote);
+        } else if let Some(device) = app.device_suggested().cloned() {
+            suggestion(app, ui, &device);
+        }
         return;
     };
-    // Connected to another device: said under the title, in the accent.
-    let remote = app.remote().map(|d| (d.name.clone(), d.kind));
     let width = ui.available_width();
     ui.spacing_mut().item_spacing.x = 12.0;
     let (art, art_response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
@@ -314,10 +326,12 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
     // Dislike, like and more: three icon buttons and their gaps (a song on
     // this PC has only More).
     let local = track.is_local();
-    let (dislike_shown, like_shown) = (!local && shown[DISLIKE], !local && shown[LIKE]);
+    let rate = !local && remote.is_none();
+    let (dislike_shown, like_shown) = (rate && shown[DISLIKE], rate && shown[LIKE]);
     let rate_w = [dislike_shown, like_shown].iter().filter(|&&s| s).count() as f32 * (38.0 + 12.0);
     let buttons_w = 38.0 + 12.0 + rate_w + lastfm_w;
     let text_w = (width - 48.0 - 12.0 - buttons_w).max(60.0);
+    let mut on_line = None;
     ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.set_width(text_w);
@@ -330,19 +344,15 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
         if let Some(album) = &track.album {
             links.push(album.clone());
         }
-        if let Some((name, kind)) = &remote {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let (spot, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                super::devices::icon(*kind).image(theme::accent_text(), 14.0).paint_at(ui, spot);
-                widgets::clipped_label(ui, &format!("Playing on {name}"), theme::regular(13.0), theme::accent_text(), text_w - 20.0, Sense::hover());
-            });
+        if let Some((name, kind, live)) = &remote {
+            on_line = Some(device_line(ui, name, *kind, *live, true, text_w));
         } else if links.is_empty() {
             widgets::clipped_label(ui, track.extra.as_deref().unwrap_or(""), theme::regular(13.0), theme::text_dim(), text_w, Sense::hover());
         } else {
             widgets::links(ui, &mut cx, &links, theme::regular(13.0), theme::text_dim(), text_w);
         }
     });
+    device_line_actions(app, on_line);
     let like = app.now.like.filter(|_| remote.is_none() && app.now.video_id == track.video_id);
     let (dislike_icon, like_icon) = match like {
         Some(Like::Liked) => (Icon::Dislike, Icon::Liked),
@@ -416,6 +426,89 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
     });
 }
 
+/// The line saying which device the bar is connected to, under the title:
+/// "Playing on X" (or "Connected to X" with nothing playing there, or
+/// "Reconnecting to X…" while it is away), which opens the devices, and a
+/// cross that disconnects.
+fn device_line(ui: &mut Ui, name: &str, kind: crate::devices::Kind, live: bool, playing: bool, width: f32) -> (egui::Response, bool) {
+    let mut disconnect = false;
+    let label = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let color = if live { theme::accent_text() } else { theme::text_dim() };
+            let (spot, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+            super::devices::icon(kind).image(color, 14.0).paint_at(ui, spot);
+            let words = match (live, playing) {
+                (false, _) => format!("Reconnecting to {name}\u{2026}"),
+                (true, true) => format!("Playing on {name}"),
+                (true, false) => format!("Connected to {name}"),
+            };
+            let label = widgets::clipped_label(ui, &words, theme::regular(13.0), color, (width - 46.0).max(40.0), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Your devices");
+            disconnect = widgets::icon_button(ui, Icon::Close, 12.0, theme::text_dim(), "Disconnect").clicked();
+            label
+        })
+        .inner;
+    (label, disconnect)
+}
+
+/// What the device line asked: the devices, or to disconnect.
+fn device_line_actions(app: &mut App, line: Option<(egui::Response, bool)>) {
+    let Some((label, disconnect)) = line else {
+        return;
+    };
+    if disconnect {
+        app.actions.push(Action::Disconnect);
+    }
+    egui::Popup::menu(&label).show(|ui| super::devices::menu(app, ui));
+}
+
+/// Connected to another device that plays nothing: its icon where the
+/// artwork goes, and which it is.
+fn connected_idle(app: &mut App, ui: &mut Ui, (name, kind, live): (String, crate::devices::Kind, bool)) {
+    let width = ui.available_width();
+    ui.spacing_mut().item_spacing.x = 12.0;
+    let (art, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+    ui.painter().rect_filled(art, CornerRadius::same(8), theme::surface_hover());
+    super::devices::icon(kind).image(theme::text_dim(), 24.0).paint_at(ui, Rect::from_center_size(art.center(), Vec2::splat(24.0)));
+    let text_w = (width - 60.0).max(60.0);
+    let line = ui
+        .allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            widgets::clipped_label(ui, "Nothing playing", theme::medium(15.0), theme::text_dim(), text_w, Sense::hover());
+            device_line(ui, &name, kind, live, false, text_w)
+        })
+        .inner;
+    device_line_actions(app, Some(line));
+}
+
+/// Nothing here, and music on another device: what plays there, and a
+/// button to connect the bar to it. Nothing goes there until then.
+fn suggestion(app: &mut App, ui: &mut Ui, device: &crate::devices::Device) {
+    let Some(track) = device.state.as_ref().and_then(|s| s.track.clone()) else {
+        return;
+    };
+    let width = ui.available_width();
+    ui.spacing_mut().item_spacing.x = 12.0;
+    let (art, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+    widgets::paint_art(ui, &mut app.images, track.thumbnail.as_deref(), art, 8.0, false);
+    let text_w = (width - 60.0 - 100.0).max(60.0);
+    ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        widgets::clipped_label(ui, &track.title, theme::medium(15.0), theme::text_dim(), text_w, Sense::hover());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (spot, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+            super::devices::icon(device.kind).image(theme::text_dim(), 14.0).paint_at(ui, spot);
+            widgets::clipped_label(ui, &format!("Playing on {}", device.name), theme::regular(13.0), theme::text_dim(), text_w - 20.0, Sense::hover());
+        });
+    });
+    if super::devices::chip(ui, "Connect", &format!("Control {} from here", device.name)).clicked() {
+        app.actions.push(Action::Connect(device.id.clone()));
+    }
+}
+
 fn extras(app: &mut App, ui: &mut Ui, shown: &Fit) {
     ui.spacing_mut().item_spacing.x = 2.0;
     let (icon, tip) = if app.full_view {
@@ -447,7 +540,7 @@ fn devices_button(app: &mut App, ui: &mut Ui, shown: &Fit) {
     if !shown[DEVICES] {
         return;
     }
-    let elsewhere = app.device_shown().is_some();
+    let elsewhere = app.remote().is_some();
     let r = widgets::icon_button(ui, Icon::Devices, 20.0, if elsewhere { theme::accent_text() } else { theme::text_dim() }, "Your devices");
     egui::Popup::menu(&r).show(|ui| super::devices::menu(app, ui));
 }
@@ -529,7 +622,8 @@ fn side_buttons(app: &mut App, ui: &mut Ui, shown: &Fit) {
             app.actions.push(if together_on && !full { Action::ToggleSidePanel } else { Action::ShowSidePanel(SideTab::Together) });
         }
     }
-    let shuffle = app.queue.shuffle;
+    // Of the device the bar shows.
+    let shuffle = app.bar_shuffle();
     let shuffle_tint = if shuffle { theme::text() } else { theme::text_faint() };
     if shown[SHUFFLE] {
         let r = widgets::icon_button(ui, Icon::Shuffle, 20.0, shuffle_tint, if shuffle { "Shuffle is on" } else { "Shuffle" });
@@ -540,7 +634,7 @@ fn side_buttons(app: &mut App, ui: &mut Ui, shown: &Fit) {
             app.actions.push(Action::ToggleShuffle);
         }
     }
-    let (icon, tip, on) = match app.settings.repeat {
+    let (icon, tip, on) = match app.bar_repeat() {
         Repeat::Off => (Icon::Repeat, "Repeat", false),
         Repeat::All => (Icon::Repeat, "Repeat all", true),
         Repeat::One => (Icon::RepeatOne, "Repeat one", true),

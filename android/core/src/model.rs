@@ -403,8 +403,13 @@ pub enum Action {
     TogetherMove(u64, Option<u64>),
     /// A command for another of the account's devices, by its id.
     DeviceControl(String, crate::devices::Cmd),
-    /// The music to this device (by id; this one's own: here).
-    PlayOn(String),
+    /// The player bar to another of the account's devices (by id), to show
+    /// and control what plays there; this one's own id: back here.
+    Connect(String),
+    /// The player bar back to this device; the other plays on.
+    Disconnect,
+    /// The bar's music moved to this device (by id; this one's own: here).
+    MoveTo(String),
     /// Seeing and controlling the account's other devices, on or off.
     SetDevices(bool),
 }

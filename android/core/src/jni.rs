@@ -112,6 +112,11 @@ pub extern "system" fn Java_com_nativeytm_core_Native_position(_env: JNIEnv, _cl
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_nativeytm_core_Native_herePosition(_env: JNIEnv, _class: JClass) -> jdouble {
+    bridge::here_position()
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_nativeytm_core_Native_online(_env: JNIEnv, _class: JClass, online: jboolean) {
     host::ONLINE.store(online != 0, Ordering::SeqCst);
     crate::net::changed();

@@ -92,7 +92,17 @@ fun PlayerBar(wide: Boolean) {
 @Composable
 internal fun PlayerBar(wide: Boolean, full: Boolean) {
     val player by Core.player.collectAsStateWithLifecycle()
-    val track = player.track ?: return
+    val track = player.track
+    if (track == null) {
+        // Connected to a device that plays nothing: the bar still says
+        // which. Nothing here, and music elsewhere: it offers that.
+        val devices by Core.devices.collectAsStateWithLifecycle()
+        val suggested = devices.list.find { it.id == devices.suggested }
+        Box(Modifier.fillMaxWidth().height(if (wide) 80.dp else 64.dp)) {
+            if (player.device != null) ConnectedIdle(player, wide) else if (suggested != null) Suggestion(suggested, wide)
+        }
+        return
+    }
     val seek = rememberSeek(player)
     val live = full || !player.fullView
     Box(Modifier.fillMaxWidth().height(if (wide) 80.dp else 64.dp)) {
@@ -199,7 +209,7 @@ private fun PhoneBar(player: PlayerState, track: Track, seek: Seek) {
             Art(track.thumbnail, Modifier.size(48.dp), radius = 8.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(player.title ?: track.title, Modifier.basicMarquee(iterations = 2), style = medium(15.0), color = look.text, maxLines = 1)
-                if (player.device != null) PlayingOn(player.device, player.deviceKind)
+                if (player.device != null) PlayingOn(player, short = true)
                 else Text(player.artist ?: track.artistLine, style = regular(13.0), color = look.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -262,10 +272,10 @@ private fun WideBar(player: PlayerState, track: Track, full: Boolean, live: Bool
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(player.title ?: track.title, style = medium(15.0), color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (player.device != null) PlayingOn(player.device, player.deviceKind) else SongLinks(track, regular(13.0))
+                if (player.device != null) PlayingOn(player) else SongLinks(track, regular(13.0))
             }
             if (lastfm && Extra.LastFm in shown) PlayCounts(track, player.plays, stacked = true)
-            if (!track.isLocal) {
+            if (!track.isLocal && player.device == null) {
                 if (Extra.Dislike in shown) DislikeButton(track, player.like, button)
                 if (Extra.Like in shown) LikeButton(track, player.like, button)
             }

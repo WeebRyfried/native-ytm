@@ -233,6 +233,8 @@ data class PlayerState(
     /** The device the bar is connected to (Spotify's way), if not this one, and its kind. */
     val device: String? = null,
     val deviceKind: String = "computer",
+    /** That device is away a moment. */
+    val reconnecting: Boolean = false,
 )
 
 @Serializable
@@ -558,8 +560,10 @@ data class DevicesState(
     val on: Boolean = false,
     val me: DeviceInfo = DeviceInfo(),
     val list: List<DeviceInfo> = emptyList(),
-    /** The device shown and controlled here, if another. */
-    val shown: String? = null,
+    /** The device the bar is connected to, to show and control, if another. */
+    val connected: String? = null,
+    /** With nothing here, one playing elsewhere: the bar offers to connect to it. */
+    val suggested: String? = null,
 )
 
 /** Another device of the account, with what it plays: at [pos] seconds when this phone's clock said [at] (ms). */
@@ -572,6 +576,8 @@ data class DeviceInfo(
     val playing: Boolean = false,
     val pos: Double = 0.0,
     val at: Long = 0,
+    /** Out of reach a moment. */
+    val away: Boolean = false,
 ) {
     fun position(now: Long): Double {
         val moved = if (playing && at > 0) (now - at).coerceAtLeast(0) / 1000.0 else 0.0
