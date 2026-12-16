@@ -21,6 +21,21 @@ use crate::api::model::Track;
 
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 
+/// Last.fm's answer to reading anything since December 2026 unless the API
+/// key's owner has Pro: scrobbling still works, counts and charts do not.
+const PRO_REQUIRED: i64 = 33;
+/// When Last.fm last said so (Unix seconds; 0: never). Asked again after
+/// [`READS_RETRY`], in case Pro has been taken since.
+static READS_REFUSED_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+const READS_RETRY: i64 = 30 * 60;
+
+/// Whether Last.fm refuses reads with this key now (no Pro): the counts,
+/// charts and artists' numbers it would give are left out.
+pub fn reads_refused() -> bool {
+    let at = READS_REFUSED_AT.load(std::sync::atomic::Ordering::Relaxed);
+    at > 0 && unix_now() - at < READS_RETRY
+}
+
 /// The API account and the session, kept encrypted with DPAPI.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -92,7 +107,7 @@ enum Done {
     Session(Result<(String, String), ApiError>),
     Scrobbled { count: usize, result: Result<(), ApiError> },
     NowPlaying(Result<(), ApiError>),
-    Plays { key: PlaysKey, plays: Plays },
+    Plays { key: PlaysKey, plays: Option<Plays> },
     Artist { key: String, stats: Option<ArtistStats> },
 }
 
@@ -196,7 +211,7 @@ impl LastFm {
     /// How often the person has played this song and its artist, once
     /// Last.fm has said; asks the first time. None when not connected.
     pub fn plays(&mut self, artist: &str, title: &str) -> Option<Plays> {
-        let user = self.stored.user.clone().filter(|_| self.stored.session.is_some())?;
+        let user = self.stored.user.clone().filter(|_| self.stored.session.is_some() && !reads_refused())?;
         let key = plays_key(artist, title);
         if let Some(plays) = self.plays.get(&key) {
             return Some(*plays);
@@ -214,9 +229,17 @@ impl LastFm {
                     read(&http, &stored, "track.getInfo", &track_params),
                     read(&http, &stored, "artist.getInfo", &artist_params)
                 );
-                let plays = Plays {
-                    track: track.ok().and_then(|v| count(&v["track"]["userplaycount"])),
-                    artist: by.ok().and_then(|v| count(&v["artist"]["stats"]["userplaycount"])),
+                // Not reached, or refused: nothing kept, so it is asked again.
+                if let (Err(error), _) | (_, Err(error)) = (&track, &by) {
+                    log::info!("Last.fm: no play counts for {artist} - {title}: {error:?}");
+                }
+                let plays = match (track, by) {
+                    (Ok(track), Ok(by)) => Some(Plays {
+                        // A song or artist Last.fm has no plays of says none.
+                        track: Some(count(&track["track"]["userplaycount"]).unwrap_or(0)),
+                        artist: Some(count(&by["artist"]["stats"]["userplaycount"]).unwrap_or(0)),
+                    }),
+                    _ => None,
                 };
                 send(Done::Plays { key, plays });
             });
@@ -227,7 +250,7 @@ impl LastFm {
     /// An artist's numbers, the person's plays among them, once Last.fm has
     /// said; asks the first time. None when not connected, or not known.
     pub fn artist_stats(&mut self, artist: &str) -> Option<ArtistStats> {
-        let user = self.stored.user.clone().filter(|_| self.stored.session.is_some())?;
+        let user = self.stored.user.clone().filter(|_| self.stored.session.is_some() && !reads_refused())?;
         let key = artist.trim().to_lowercase();
         if let Some(stats) = self.artists.get(&key) {
             return *stats;
@@ -257,7 +280,7 @@ impl LastFm {
     /// What reads Last.fm with the person's API account (no session
     /// needed): artists' pages, artwork. None without an account.
     pub fn reader(&self) -> Option<Reader> {
-        (!self.stored.key.trim().is_empty()).then(|| Reader {
+        (!self.stored.key.trim().is_empty() && !reads_refused()).then(|| Reader {
             key: self.stored.key.clone(),
             user: self.stored.user.clone().filter(|_| self.stored.session.is_some()),
         })
@@ -558,7 +581,9 @@ impl LastFm {
                 }
                 Done::Plays { key, plays } => {
                     self.asking.remove(&key);
-                    self.plays.insert(key, plays);
+                    if let Some(plays) = plays {
+                        self.plays.insert(key, plays);
+                    }
                 }
                 Done::Artist { key, stats } => {
                     self.asking_artists.remove(&key);
@@ -884,8 +909,12 @@ async fn read(http: &reqwest::Client, stored: &Stored, method: &str, params: &[(
         .await
         .map_err(|e| ApiError::Network(e.without_url().to_string()))?;
     if let Some(code) = value["error"].as_i64() {
+        if code == PRO_REQUIRED && READS_REFUSED_AT.swap(unix_now(), std::sync::atomic::Ordering::Relaxed) == 0 {
+            log::info!("Last.fm: reading needs Pro on this API key now; play counts and charts are left out");
+        }
         return Err(ApiError::Api(code, value["message"].as_str().unwrap_or("error").to_owned()));
     }
+    READS_REFUSED_AT.store(0, std::sync::atomic::Ordering::Relaxed);
     Ok(value)
 }
 

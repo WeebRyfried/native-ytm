@@ -76,15 +76,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .show_separator_line(false)
             .frame(Frame::new().fill(if theme::washed() { theme::player().gamma_multiply(0.55) } else { theme::player() }))
             .show(ui, |ui| timing::span("player bar", || player_bar::show(app, ui)));
-        // Another of the account's devices playing: above the bar.
-        if devices::strip_shown(app) {
-            egui::Panel::bottom("elsewhere")
-                .exact_size(devices::STRIP_HEIGHT)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(Frame::new().fill(if theme::washed() { theme::player().gamma_multiply(0.4) } else { theme::surface() }))
-                .show(ui, |ui| devices::strip(app, ui));
-        }
     }
     // The full view fades in over the window and rises into place, and
     // fades out the same way. Fully open, the window beneath is not drawn.

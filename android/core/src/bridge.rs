@@ -101,9 +101,11 @@ pub fn start() {
                 }
             }
             app.background();
-            let playing = app.playing();
-            *live.position.lock() = (app.position(), Instant::now());
-            live.moving.store(app.player.status().state == crate::player::State::Playing, Ordering::Relaxed);
+            // Here, or on the device the bar is connected to.
+            let playing = app.bar_playing();
+            *live.position.lock() = (app.bar_position(), Instant::now());
+            let moving = if app.remote().is_some() { playing } else { app.player.status().state == crate::player::State::Playing };
+            live.moving.store(moving, Ordering::Relaxed);
             *live.focus.lock() = app.settings.visualiser_focus;
             app.player.scope().on.store(app.settings.visualiser && app.window_focused, Ordering::Relaxed);
             teller.tell(&mut app);
@@ -443,6 +445,26 @@ fn marks(app: &App) -> Value {
 }
 
 fn player(app: &mut App) -> Value {
+    // Connected to another device: its song, the controls going there.
+    if let Some(device) = app.remote().cloned() {
+        let track = app.bar_track().cloned();
+        let playing = app.bar_playing();
+        return json!({
+            "track": track,
+            "title": track.as_ref().map(|t| t.title.clone()),
+            "artist": track.as_ref().map(Track::artist_line),
+            "playing": playing,
+            "moving": playing,
+            "duration": app.bar_duration(),
+            "position": if playing { None } else { Some(app.bar_position()) },
+            "shuffle": app.queue.shuffle,
+            "repeat": app.settings.repeat,
+            "device": device.name,
+            "device_kind": device.kind,
+            "full_view": app.full_view,
+            "full_tab": app.full_tab,
+        });
+    }
     let status = app.player.status();
     let track = app.current().cloned();
     let plays = track
@@ -630,7 +652,7 @@ fn tools(app: &App) -> Value {
             "found": app.backend.ytdlp_found().is_some(), "version": app.tools.version, "latest": app.tools.latest,
             "job": app.tools.job.map(|j| format!("{j:?}")), "said": app.tools.said.as_ref().map(|(text, bad)| json!({ "text": text, "bad": bad })),
         },
-        "lastfm": { "status": format!("{:?}", app.lastfm.status()), "user": app.lastfm.stored.user, "waiting": app.lastfm.waiting() },
+        "lastfm": { "status": format!("{:?}", app.lastfm.status()), "user": app.lastfm.stored.user, "waiting": app.lastfm.waiting(), "reads": !crate::lastfm::reads_refused() },
     })
 }
 

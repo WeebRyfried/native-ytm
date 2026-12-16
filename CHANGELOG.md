@@ -4,6 +4,14 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.7 — 17 December 2026
+
+Your devices, the way Spotify does them: one player bar, connected to whichever device you pick. And Last.fm's counts step aside when Last.fm won't give them.
+
+- **One player bar.** Pick a device from the Devices button and the player bar connects to it: its song and its place, with play, pause, skip, seek and the volume (the media keys too) going there, and "Playing on …" under the title. The music moves there if it plays here; picking This device brings it back. The strip above the bar is gone.
+- **Play it there.** While connected, a song or album you start plays on that device.
+- **Last.fm's counts.** Since December, Last.fm answers reads (play counts, charts, artists' numbers) only for API keys of Pro members. Without Pro they no longer show as dashes, and they come back by themselves once Pro is taken. Scrobbling works as before.
+
 ## 0.5.6 — 17 December 2026
 
 Your devices: see and control Native YTM on your other devices, and move the music between them.

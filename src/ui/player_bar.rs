@@ -46,10 +46,10 @@ fn icon_w(size: f32) -> f32 {
 /// Which icons fit in `room` (the bar's width less its margins), and how
 /// wide the right-hand group is then.
 fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
-    let track = app.current();
+    let track = app.bar_track();
     let local = track.is_some_and(|t| t.is_local());
     let song = track.is_some();
-    let lastfm = song && !local && app.lastfm.status() == crate::lastfm::Status::Connected;
+    let lastfm = song && !local && app.lastfm.status() == crate::lastfm::Status::Connected && !crate::lastfm::reads_refused();
     // Each icon's width with its gap; none for one that isn't there at all.
     let gap_right = 2.0;
     let gap_middle = 12.0;
@@ -137,7 +137,8 @@ fn overlay(ui: &Ui) -> egui::Painter {
 }
 
 fn seek_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
-    let duration = app.duration();
+    let duration = app.bar_duration();
+    let here = app.remote().is_none();
     let response = ui.interact(rect, ui.id().with("seek"), Sense::click_and_drag());
     let active = response.hovered() || response.dragged();
     // The line thickens and the knob grows in as the pointer comes.
@@ -148,7 +149,7 @@ fn seek_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
     let track = Rect::from_min_max(pos2(rect.left(), line_y - thickness / 2.0), pos2(rect.right(), line_y + thickness / 2.0));
     painter.rect_filled(track, CornerRadius::ZERO, Color32::from_white_alpha(28));
     let Some(duration) = duration.filter(|d| *d > 0.0) else {
-        if app.busy() {
+        if here && app.busy() {
             // An indeterminate sweep while the song loads.
             let t = ui.input(|i| i.time) as f32;
             let w = rect.width() * 0.25;
@@ -162,7 +163,7 @@ fn seek_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
         }
         return;
     };
-    let downloaded = app.player.status().downloaded.clamp(0.0, 1.0);
+    let downloaded = if here { app.player.status().downloaded.clamp(0.0, 1.0) } else { 0.0 };
     // Ends in whole pixels: the song's time moves them a little every
     // frame, and a frame drawn between (the pointer moving) that looks just
     // as the last need not be painted.
@@ -176,7 +177,7 @@ fn seek_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
         );
     }
     let drag_id = ui.id().with("seek-drag");
-    let mut position = app.position();
+    let mut position = app.bar_position();
     if let Some(pointer) = response.interact_pointer_pos()
         && (response.dragged() || response.is_pointer_button_down_on())
     {
@@ -224,8 +225,8 @@ fn transport(app: &mut App, ui: &mut Ui) {
     // Play or pause, in a white circle, or a spinner while loading.
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    let playing = app.playing();
-    let busy = app.busy();
+    let playing = app.bar_playing();
+    let busy = app.remote().is_none() && app.busy();
     let fill = if response.hovered() { Color32::from_gray(225) } else { Color32::WHITE };
     ui.painter().circle_filled(rect.center(), 22.0, fill);
     if busy {
@@ -259,8 +260,8 @@ fn transport(app: &mut App, ui: &mut Ui) {
         app.actions.push(Action::Next);
     }
     ui.add_space(12.0);
-    if let Some(duration) = app.duration() {
-        let position = app.position().min(duration);
+    if let Some(duration) = app.bar_duration() {
+        let position = app.bar_position().min(duration);
         ui.label(
             egui::RichText::new(format!(
                 "{} / {}",
@@ -270,23 +271,25 @@ fn transport(app: &mut App, ui: &mut Ui) {
             .font(theme::regular(12.5))
             .color(theme::text_dim()),
         );
-        if app.playing() {
+        if app.bar_playing() {
             theme::repaint_in(ui.ctx(), std::time::Duration::from_millis(250));
         }
     }
 }
 
 fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
-    let Some(track) = app.current().cloned() else {
+    let Some(track) = app.bar_track().cloned() else {
         return;
     };
+    // Connected to another device: said under the title, in the accent.
+    let remote = app.remote().map(|d| (d.name.clone(), d.kind));
     let width = ui.available_width();
     ui.spacing_mut().item_spacing.x = 12.0;
     let (art, art_response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
     // With Last.fm connected, how often the person has played the song and
     // its artist there, before its logo.
     let plays = match track.artists.first() {
-        Some(artist) if shown[LASTFM] && app.lastfm.status() == crate::lastfm::Status::Connected => {
+        Some(artist) if shown[LASTFM] && app.lastfm.status() == crate::lastfm::Status::Connected && !crate::lastfm::reads_refused() => {
             Some((app.lastfm.plays(&artist.name, track.romanized_title()), artist.name.clone()))
         }
         _ => None,
@@ -327,13 +330,20 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
         if let Some(album) = &track.album {
             links.push(album.clone());
         }
-        if links.is_empty() {
+        if let Some((name, kind)) = &remote {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (spot, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                super::devices::icon(*kind).image(theme::accent_text(), 14.0).paint_at(ui, spot);
+                widgets::clipped_label(ui, &format!("Playing on {name}"), theme::regular(13.0), theme::accent_text(), text_w - 20.0, Sense::hover());
+            });
+        } else if links.is_empty() {
             widgets::clipped_label(ui, track.extra.as_deref().unwrap_or(""), theme::regular(13.0), theme::text_dim(), text_w, Sense::hover());
         } else {
             widgets::links(ui, &mut cx, &links, theme::regular(13.0), theme::text_dim(), text_w);
         }
     });
-    let like = app.now.like.filter(|_| app.now.video_id == track.video_id);
+    let like = app.now.like.filter(|_| remote.is_none() && app.now.video_id == track.video_id);
     let (dislike_icon, like_icon) = match like {
         Some(Like::Liked) => (Icon::Dislike, Icon::Liked),
         Some(Like::Disliked) => (Icon::Disliked, Icon::Like),
@@ -397,9 +407,12 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
     }
     let more = widgets::icon_button(ui, Icon::More, 20.0, theme::text(), "More");
     egui::Popup::menu(&more).show(|ui| {
-        let uid = app.queue.current().map_or(0, |e| e.uid);
+        let place = match app.remote() {
+            Some(_) => RowPlace::List,
+            None => RowPlace::Queue(app.queue.current().map_or(0, |e| e.uid)),
+        };
         let mut cx = app.cx();
-        widgets::track_menu(ui, &mut cx, &track, RowPlace::Queue(uid));
+        widgets::track_menu(ui, &mut cx, &track, place);
     });
 }
 
@@ -553,7 +566,7 @@ fn dot(ui: &Ui, rect: Rect) {
 /// The volume: a slider and the mute button, or with no room for the
 /// slider, the button alone, which the wheel turns up and down.
 fn volume(app: &mut App, ui: &mut Ui, slider: bool) {
-    let volume = if app.settings.muted { 0.0 } else { app.settings.volume };
+    let volume = app.bar_volume();
     if !slider {
         let tip = format!("Volume {}%", (volume * 100.0).round());
         let response = widgets::icon_button(ui, volume_icon(volume), 20.0, theme::text(), &tip);
