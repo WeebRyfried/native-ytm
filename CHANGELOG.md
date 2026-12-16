@@ -4,6 +4,13 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.5 — 16 December 2026
+
+Native YTM on Android, and one version number for Windows and Android from here on.
+
+- **Native YTM for Android.** The same app on phones and tablets: the same engine (playback, lyrics, downloads, Listen together, stats) under an interface made for touch, with the desktop's layout on a tablet held sideways. Download `native-ytm.apk` from the release and open it to install; from then on it updates itself from the same releases as the Windows app.
+- **One version for both.** Windows and Android share their version number, and these notes, from 0.5.5 on.
+
 ## 0.5.4 — 29 November 2026
 
 Albums into the queue, the equalizer's curve, classic scaling, and lighter playback in the background.
