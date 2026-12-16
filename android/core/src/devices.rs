@@ -295,6 +295,30 @@ impl Devices {
         Some((state.pos, state.s - self.offset.unwrap_or(0)))
     }
 
+    /// What a device plays, as this one expects it to after a command, until
+    /// the device says so itself.
+    pub fn assume(&mut self, id: &str, track: Option<Track>, pos: f64, playing: bool) {
+        let s = now_ms() + self.offset.unwrap_or(0);
+        if let Some(device) = self.list.iter_mut().find(|d| d.id == id) {
+            let volume = device.state.as_ref().map_or(1.0, |st| st.volume);
+            device.state = Some(Playing { track, pos, playing, volume, s });
+        }
+    }
+
+    /// A device's volume as just set from here: whether it moved enough to
+    /// be worth sending (a slider sends many, and the relay takes a few a
+    /// second).
+    pub fn assume_volume(&mut self, id: &str, to: f32) -> bool {
+        let Some(state) = self.list.iter_mut().find(|d| d.id == id).and_then(|d| d.state.as_mut()) else {
+            return true;
+        };
+        let worth = (state.volume - to).abs() >= 0.04 || to <= 0.0 || to >= 1.0;
+        if worth {
+            state.volume = to;
+        }
+        worth
+    }
+
     /// The device playing now, of the others; the one that started last
     /// when more than one is.
     pub fn playing_elsewhere(&self) -> Option<&Device> {

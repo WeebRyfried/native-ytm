@@ -378,8 +378,11 @@ pub struct App {
     /// What they were last told plays here: the song, whether it moved,
     /// where, the volume, and when.
     devices_sent: Option<(String, bool, f64, f32, Instant)>,
-    /// The device the music went to from here, shown and controlled here.
+    /// The device the player bar is connected to (Spotify's way), if not
+    /// this one: it shows and controls what plays there.
     pub device_watch: Option<String>,
+    /// Something started here while connected, to go there once found.
+    device_handoff: Option<String>,
     /// Hosting: what the room was last told (the song, whether it moved,
     /// where, and when).
     together_sent: Option<(String, bool, f64, Instant)>,
@@ -564,6 +567,7 @@ impl App {
             devices,
             devices_sent: None,
             device_watch: None,
+            device_handoff: None,
             together_sent: None,
             together_status: None,
             together_resync: Instant::now(),
@@ -3129,9 +3133,9 @@ impl App {
             self.together_add(tracks, matches!(action, Action::PlayNext(_)));
             return;
         }
-        // Playing something here: the device to watch is this one again.
-        if action.changes_playback() || matches!(action, Action::TogglePlay) {
-            self.device_watch = None;
+        // Connected to another device: the bar's actions go there.
+        if self.remote_action(&action) {
+            return;
         }
         if self.together.listening() && action.changes_playback() {
             // What the host lets listeners do goes to the host to do.

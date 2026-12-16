@@ -1,6 +1,8 @@
-//! Your devices, as the app plays them: it tells the account's other
-//! devices what it plays, does what they ask ("pause", "next"), and hands
-//! its music over to one, or takes theirs. The connection and the list are
+//! Your devices, as the app plays them, the way Spotify's do: the player
+//! bar plays here, or is connected to another of the account's devices
+//! (picked from the Devices button) and then shows and controls what plays
+//! there. Picking a device moves the music there; playing something while
+//! connected plays it there. The connection and the list are
 //! `crate::devices`.
 
 use super::*;
@@ -33,29 +35,37 @@ impl App {
         self.devices.join(at);
         for happened in self.devices.poll() {
             match happened {
-                Happened::Changed => {
-                    if self.device_watch.as_ref().is_some_and(|id| self.devices.get(id).is_none()) {
-                        self.device_watch = None;
-                    }
-                }
+                Happened::Changed => {}
                 Happened::Control { from, cmd } => self.device_command(&from, cmd),
             }
+        }
+        // The device connected to went away: the bar plays here again.
+        if self.device_watch.as_ref().is_some_and(|id| self.devices.get(id).is_none()) {
+            self.device_watch = None;
+        }
+        if self.device_handoff.as_ref().is_some_and(|id| self.devices.get(id).is_none()) {
+            self.device_handoff = None;
         }
         if !self.devices.joined() {
             return;
         }
-        // Another device playing while nothing plays here: it stays the one
-        // shown, paused too, until something plays here (or it stops).
-        if self.device_watch.is_none() && !self.playing() {
+        // Nothing here at all, and music on another device: the bar shows
+        // that one, as Spotify's does on opening.
+        if self.device_watch.is_none() && self.device_handoff.is_none() && self.current().is_none() && self.pending_queue.is_none() {
             self.device_watch = self.devices.playing_elsewhere().map(|d| d.id.clone());
         }
-        let stopped = |d: &Device| d.state.as_ref().is_some_and(|s| s.track.is_none());
-        if self.device_watch.as_ref().and_then(|id| self.devices.get(id)).is_some_and(stopped) {
-            self.device_watch = None;
+        // Something started here while connected: once it is in the queue,
+        // it goes to the device connected to.
+        if let Some(id) = self.device_handoff.clone()
+            && self.current().is_some()
+            && self.pending_queue.is_none()
+        {
+            self.device_handoff = None;
+            self.hand_over(&id);
         }
         self.devices_publish();
-        // Another device's place moves on in the strip.
-        if self.device_shown().is_some_and(|d| d.state.as_ref().is_some_and(|s| s.playing)) {
+        // The bar's place in another device's song moves on.
+        if self.remote().is_some_and(|d| d.state.as_ref().is_some_and(|s| s.playing)) {
             crate::theme::repaint_in(&self.ctx, Duration::from_millis(500));
         }
     }
@@ -93,11 +103,11 @@ impl App {
         let name = self.devices.get(from).map_or_else(|| "another device".to_owned(), |d| d.name.clone());
         log::info!("Devices: {name} asks {cmd:?}");
         match cmd {
-            Cmd::Toggle => self.actions.push(Action::TogglePlay),
-            Cmd::Next => self.actions.push(Action::Next),
-            Cmd::Previous => self.actions.push(Action::Previous),
-            Cmd::Seek { to } => self.actions.push(Action::Seek(to.max(0.0))),
-            Cmd::Volume { to } => self.actions.push(Action::SetVolume(to.clamp(0.0, 1.0))),
+            Cmd::Toggle => self.local_action(Action::TogglePlay),
+            Cmd::Next => self.local_action(Action::Next),
+            Cmd::Previous => self.local_action(Action::Previous),
+            Cmd::Seek { to } => self.local_action(Action::Seek(to.max(0.0))),
+            Cmd::Volume { to } => self.local_action(Action::SetVolume(to.clamp(0.0, 1.0))),
             Cmd::HandTo { id } => self.hand_over(&id),
             Cmd::Take { tracks, pos, playing } => {
                 let tracks: Vec<Track> = tracks.into_iter().filter(|t| crate::together::protocol::valid_video_id(&t.video_id)).collect();
@@ -108,6 +118,9 @@ impl App {
                     self.toast(format!("{name} sent its music here, but you're listening along"), ToastKind::Info);
                     return;
                 }
+                // This device plays now: the bar is its own again.
+                self.device_watch = None;
+                self.device_handoff = None;
                 self.pending_queue = None;
                 self.radio_dry = false;
                 self.queue.replace(tracks, 0, crate::queue::Source { title: Some(format!("From {name}")), ..crate::queue::Source::default() });
@@ -123,13 +136,21 @@ impl App {
                     self.current_uid = self.queue.current().map(|e| e.uid);
                     self.want_play = false;
                 }
-                self.device_watch = None;
             }
         }
     }
 
+    /// An action done here, not passed on to the device connected to (it
+    /// is this one another device controls).
+    fn local_action(&mut self, action: Action) {
+        let connected = self.device_watch.take();
+        self.apply(action);
+        self.device_watch = connected;
+    }
+
     /// Hands what plays here over to another device (`to`): the song, where
-    /// it is and what comes next go there, and this one stops.
+    /// it is and what comes next go there, this one stops, and the bar is
+    /// connected to it.
     fn hand_over(&mut self, to: &str) {
         if to == self.devices.me.id || self.devices.get(to).is_none() {
             return;
@@ -148,31 +169,72 @@ impl App {
             .map(|t| Track { file: None, set_video_id: None, extra: None, ..t })
             .collect();
         let playing = self.playing() || self.want_play;
-        self.devices.control(to, Cmd::Take { tracks, pos: self.position().max(0.0), playing });
+        let pos = self.position().max(0.0);
+        // Shown there at once, before the device says so itself.
+        self.devices.assume(to, Some(tracks[0].clone()), pos, playing);
+        self.devices.control(to, Cmd::Take { tracks, pos, playing });
         self.player.pause();
         self.want_play = false;
         self.device_watch = Some(to.to_owned());
+    }
+
+    /// While connected to another device, what the bar asks goes there:
+    /// play, pause, skip, seek, the volume. Playing something new plays it
+    /// there once it is found. True when the action is taken care of.
+    pub(super) fn remote_action(&mut self, action: &Action) -> bool {
+        let Some(id) = self.device_watch.clone() else {
+            return false;
+        };
+        let Some(device) = self.devices.get(&id).cloned() else {
+            return false;
+        };
+        let state = device.state.clone().unwrap_or_default();
+        let at = self.devices.position(&device);
+        let cmd = match action {
+            Action::TogglePlay => {
+                self.devices.assume(&id, state.track.clone(), at, !state.playing);
+                Cmd::Toggle
+            }
+            Action::Next => Cmd::Next,
+            Action::Previous => Cmd::Previous,
+            Action::Seek(to) => {
+                self.devices.assume(&id, state.track.clone(), to.max(0.0), state.playing);
+                Cmd::Seek { to: to.max(0.0) }
+            }
+            Action::SeekBy(by) => {
+                let to = (at + by).max(0.0);
+                self.devices.assume(&id, state.track.clone(), to, state.playing);
+                Cmd::Seek { to }
+            }
+            Action::SetVolume(volume) => {
+                let to = volume.clamp(0.0, 1.0);
+                if !self.devices.assume_volume(&id, to) {
+                    return true;
+                }
+                Cmd::Volume { to }
+            }
+            Action::PlayTracks { .. }
+            | Action::PlayTrack(_)
+            | Action::PlaySong { .. }
+            | Action::PlayWatch { .. }
+            | Action::PlayPlaylist { .. }
+            | Action::StartRadio(_)
+            | Action::PlayQueueEntry(_) => {
+                // Found here (its queue made), then handed over.
+                self.device_handoff = Some(id);
+                return false;
+            }
+            _ => return false,
+        };
+        self.devices.control(&id, cmd);
+        true
     }
 
     /// The devices' actions.
     pub(super) fn apply_devices(&mut self, action: Action) {
         match action {
             Action::DeviceControl(id, cmd) => self.devices.control(&id, cmd),
-            Action::PlayOn(id) => {
-                // Already playing there.
-                if self.device_shown().is_some_and(|d| d.id == id) {
-                    return;
-                }
-                let mine = id == self.devices.me.id;
-                // Whatever plays elsewhere comes here, or goes on to `id`.
-                let elsewhere = self.device_shown().map(|d| d.id.clone()).filter(|d| *d != id);
-                if self.current().is_some() && !mine && (self.playing() || elsewhere.is_none()) {
-                    self.hand_over(&id);
-                } else if let Some(from) = elsewhere {
-                    self.devices.control(&from, Cmd::HandTo { id: id.clone() });
-                    self.device_watch = (!mine).then_some(id);
-                }
-            }
+            Action::PlayOn(id) => self.play_on(id),
             Action::SetDevices(on) => {
                 self.settings.devices = on;
                 self.save_settings();
@@ -181,9 +243,88 @@ impl App {
         }
     }
 
-    /// The other device to show and control here: the one the music went
-    /// to from here, or the one that played while nothing played here.
-    pub fn device_shown(&self) -> Option<&Device> {
+    /// The bar to `id`, as Spotify does: this device, or another, the music
+    /// moving there when it plays somewhere (else connecting to what plays
+    /// there).
+    fn play_on(&mut self, id: String) {
+        let connected = self.device_watch.clone();
+        let device_has = |app: &App, id: &str| app.devices.get(id).is_some_and(|d| d.state.as_ref().is_some_and(|s| s.track.is_some()));
+        let device_plays = |app: &App, id: &str| app.devices.get(id).is_some_and(|d| d.state.as_ref().is_some_and(|s| s.playing && s.track.is_some()));
+        if id == self.devices.me.id {
+            // Back here: the music connected to comes with it.
+            self.device_watch = None;
+            self.device_handoff = None;
+            if let Some(from) = connected.filter(|from| device_has(self, from)) {
+                self.devices.control(&from, Cmd::HandTo { id });
+            }
+            return;
+        }
+        if connected.as_deref() == Some(id.as_str()) || self.devices.get(&id).is_none() {
+            return;
+        }
+        let from_plays = connected.as_deref().is_some_and(|from| device_plays(self, from));
+        if self.playing() {
+            self.hand_over(&id);
+        } else if let Some(from) = connected.clone().filter(|_| from_plays) {
+            self.devices.control(&from, Cmd::HandTo { id: id.clone() });
+            self.device_watch = Some(id);
+        } else if device_has(self, &id) {
+            self.device_watch = Some(id);
+        } else if self.current().is_some() && connected.is_none() {
+            self.hand_over(&id);
+        } else if let Some(from) = connected.filter(|from| device_has(self, from)) {
+            self.devices.control(&from, Cmd::HandTo { id: id.clone() });
+            self.device_watch = Some(id);
+        } else {
+            self.device_watch = Some(id);
+        }
+    }
+
+    /// The device the bar is connected to, if another.
+    pub fn remote(&self) -> Option<&Device> {
         self.device_watch.as_ref().and_then(|id| self.devices.get(id))
+    }
+
+    /// Kept for the interface's older name.
+    pub fn device_shown(&self) -> Option<&Device> {
+        self.remote()
+    }
+
+    // ---- What the player bar shows: here, or the device connected to ----
+
+    pub fn bar_track(&self) -> Option<&Track> {
+        match self.remote() {
+            Some(device) => device.state.as_ref().and_then(|s| s.track.as_ref()),
+            None => self.current(),
+        }
+    }
+
+    pub fn bar_position(&self) -> f64 {
+        match self.remote() {
+            Some(device) => self.devices.position(device),
+            None => self.position(),
+        }
+    }
+
+    pub fn bar_playing(&self) -> bool {
+        match self.remote() {
+            Some(device) => device.state.as_ref().is_some_and(|s| s.playing),
+            None => self.playing(),
+        }
+    }
+
+    pub fn bar_duration(&self) -> Option<f64> {
+        match self.remote() {
+            Some(device) => device.state.as_ref().and_then(|s| s.track.as_ref()).and_then(|t| t.duration).map(f64::from),
+            None => self.duration(),
+        }
+    }
+
+    pub fn bar_volume(&self) -> f32 {
+        match self.remote() {
+            Some(device) => device.state.as_ref().map_or(1.0, |s| s.volume),
+            None if self.settings.muted => 0.0,
+            None => self.settings.volume,
+        }
     }
 }

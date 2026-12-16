@@ -199,9 +199,11 @@ private fun PhoneBar(player: PlayerState, track: Track, seek: Seek) {
             Art(track.thumbnail, Modifier.size(48.dp), radius = 8.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(player.title ?: track.title, Modifier.basicMarquee(iterations = 2), style = medium(15.0), color = look.text, maxLines = 1)
-                Text(player.artist ?: track.artistLine, style = regular(13.0), color = look.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (player.device != null) PlayingOn(player.device, player.deviceKind)
+                else Text(player.artist ?: track.artistLine, style = regular(13.0), color = look.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        DevicesButton(size = 20.dp)
         IconButton(R.drawable.ic_skip_back, "Previous", size = 22.dp) { Core.send("Previous") }
         PlayButton(player)
         IconButton(R.drawable.ic_skip_forward, "Next", size = 22.dp) { Core.send("Next") }
@@ -237,7 +239,7 @@ private fun WideBar(player: PlayerState, track: Track, full: Boolean, live: Bool
 ) {
     val tools by Core.tools.collectAsStateWithLifecycle()
     val settings by Core.settings.collectAsStateWithLifecycle()
-    val lastfm = tools.lastfm.status == "Connected" && !track.isLocal && track.artists.isNotEmpty()
+    val lastfm = tools.lastfm.status == "Connected" && tools.lastfm.reads && !track.isLocal && track.artists.isNotEmpty()
     val left = minOf(260.dp, maxWidth * 0.3f)
     val devices by Core.devices.collectAsStateWithLifecycle()
     val shown = fit(maxWidth.value, left.value, track.isLocal, lastfm, devices.list.isNotEmpty())
@@ -260,7 +262,7 @@ private fun WideBar(player: PlayerState, track: Track, full: Boolean, live: Bool
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(player.title ?: track.title, style = medium(15.0), color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SongLinks(track, regular(13.0))
+                if (player.device != null) PlayingOn(player.device, player.deviceKind) else SongLinks(track, regular(13.0))
             }
             if (lastfm && Extra.LastFm in shown) PlayCounts(track, player.plays, stacked = true)
             if (!track.isLocal) {

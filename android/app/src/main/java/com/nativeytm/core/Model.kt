@@ -230,6 +230,9 @@ data class PlayerState(
     val blend: Blend? = null,
     val fullView: Boolean = false,
     val fullTab: SideTab = SideTab.UpNext,
+    /** The device the bar is connected to (Spotify's way), if not this one, and its kind. */
+    val device: String? = null,
+    val deviceKind: String = "computer",
 )
 
 @Serializable
@@ -494,6 +497,8 @@ data class LastFmState(
     val user: String? = null,
     /** Scrobbles still to send. */
     val waiting: Int = 0,
+    /** Whether Last.fm lets this key read (counts, charts): not without Pro, since December 2026. */
+    val reads: Boolean = true,
 )
 
 @Serializable
