@@ -99,6 +99,9 @@ pub struct Settings {
     pub together_picture: String,
     /// A "Listen along" link opened from Discord joins without asking.
     pub together_auto_join: bool,
+    /// The account's other devices are seen and controlled from here, and
+    /// see and control this one.
+    pub devices: bool,
     /// An update found is downloaded and installed by itself.
     pub auto_install: bool,
     /// The interface grows with the window on a large screen.
@@ -176,6 +179,7 @@ impl Default for Settings {
             together_name: None,
             together_picture: "youtube".to_owned(),
             together_auto_join: false,
+            devices: true,
             auto_install: true,
             scale_with_window: true,
             full_art_only: false,

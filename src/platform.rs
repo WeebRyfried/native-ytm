@@ -4,6 +4,12 @@
 
 use std::path::Path;
 
+/// This computer as the account's other devices see it: its name.
+pub fn device() -> (String, crate::devices::Kind) {
+    let name = std::env::var("COMPUTERNAME").ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+    (name.unwrap_or_else(|| "This PC".to_owned()), crate::devices::Kind::Computer)
+}
+
 /// Encrypts `data` so only this Windows user can read it back.
 #[cfg(windows)]
 pub fn protect(data: &[u8]) -> Option<Vec<u8>> {

@@ -24,6 +24,7 @@ use crate::settings::{self, Paths, Repeat, Session, Settings};
 use crate::{discord, lastfm, local, net, update};
 
 mod art_theme;
+mod devices;
 mod together;
 mod tools;
 
@@ -412,6 +413,13 @@ pub struct App {
     pub scroll_to: Option<f32>,
     /// Listen together: the session, if any (src/together).
     pub together: crate::together::Together,
+    /// The account's other devices (src/devices).
+    pub devices: crate::devices::Devices,
+    /// What they were last told plays here: the song, whether it moved,
+    /// where, the volume, and when.
+    devices_sent: Option<(String, bool, f64, f32, Instant)>,
+    /// The device the music went to from here, shown and controlled here.
+    pub device_watch: Option<String>,
     /// Hosting: what the room was last told (the song, whether it moved,
     /// where, and when).
     together_sent: Option<(String, bool, f64, Instant)>,
@@ -493,6 +501,11 @@ impl App {
             Arc::new(move || waker.wake())
         };
         let together = crate::together::Together::new(backend.runtime.handle().clone(), String::new(), wake_with(&waker));
+        let devices = {
+            let (name, kind) = crate::platform::device();
+            let me = crate::devices::Me { id: String::new(), name, kind };
+            crate::devices::Devices::new(backend.runtime.handle().clone(), me, wake_with(&waker))
+        };
         let local = local::LocalLibrary::new(paths.cache.join("local"), wake_with(&waker));
         let updater = update::Updater::new(backend.runtime.handle().clone(), backend.http.clone(), wake_with(&waker));
         // A first look for an update a little after starting, when the
@@ -592,6 +605,9 @@ impl App {
             full_view_before: false,
             maximized_before: false,
             together,
+            devices,
+            devices_sent: None,
+            device_watch: None,
             together_sent: None,
             together_status: None,
             together_resync: Instant::now(),
@@ -697,6 +713,8 @@ impl App {
             app.save_settings();
         }
         app.together.client = app.settings.together_client.clone();
+        // The same id names this install among the account's devices.
+        app.devices.me.id = app.settings.together_client.clone();
         app.note_version(first_run);
         app.tray = fastframe_tray::Tray::spawn(tray_config(), {
             let waker = app.waker.clone();
@@ -829,6 +847,7 @@ impl App {
         self.maybe_extend();
         self.upgrade_tick();
         self.together_tick();
+        self.devices_tick();
         self.presence_tick();
         self.scrobble_tick();
         self.ticking
@@ -3317,6 +3336,10 @@ impl App {
             self.together_add(tracks, matches!(action, Action::PlayNext(_)));
             return;
         }
+        // Playing something here: the device to watch is this one again.
+        if action.changes_playback() || matches!(action, Action::TogglePlay) {
+            self.device_watch = None;
+        }
         if self.together.listening() && action.changes_playback() {
             // What the host lets listeners do goes to the host to do.
             if !self.together_control(&action) {
@@ -3335,6 +3358,7 @@ impl App {
             | Action::TogetherLock(_)
             | Action::TogetherPicture(_)
             | Action::TogetherAutoJoin(_) => self.apply_together(action),
+            Action::DeviceControl(..) | Action::PlayOn(_) | Action::SetDevices(_) => self.apply_devices(action),
             Action::Navigate(route) => self.navigate(route),
             Action::Back => {
                 self.leave_fullscreen();

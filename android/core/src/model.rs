@@ -401,6 +401,12 @@ pub enum Action {
     /// A listener moves a song in the host's queue (by its entry id there)
     /// to just before another (none: after the last shown).
     TogetherMove(u64, Option<u64>),
+    /// A command for another of the account's devices, by its id.
+    DeviceControl(String, crate::devices::Cmd),
+    /// The music to this device (by id; this one's own: here).
+    PlayOn(String),
+    /// Seeing and controlling the account's other devices, on or off.
+    SetDevices(bool),
 }
 
 impl Action {

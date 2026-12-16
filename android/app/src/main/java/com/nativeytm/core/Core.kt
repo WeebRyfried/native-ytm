@@ -82,6 +82,7 @@ object Core {
     val storage = slice("storage", StorageState())
     val tools = slice("tools", ToolsState())
     val together = slice("together", TogetherState())
+    val devices = slice("devices", DevicesState())
     val settings = slice("settings", JsonObject(emptyMap()))
 
     /** Songs on this phone, by video id: "saved", "kept", "waiting", or how far a download is ("0.42"). */

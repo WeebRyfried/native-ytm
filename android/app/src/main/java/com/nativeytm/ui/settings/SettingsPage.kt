@@ -226,6 +226,8 @@ private fun Connections(settings: Settings, onForm: () -> Unit) = SettingsCard("
     if (account.signedIn) {
         Toggle(settings, "history", "Add plays to YouTube history")
         Divider()
+        Toggle(settings, "devices", "Control your other devices")
+        Divider()
     }
     when (lastfm.status) {
         "Connected" -> {

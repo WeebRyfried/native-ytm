@@ -148,6 +148,8 @@ class Screens {
                         until("page") { Core.page.value.run { key != before && state != "loading" } }
                     }
                 }
+                // A tap on the first thing showing this text.
+                step.startsWith("taptext ") -> rule.onAllNodes(androidx.compose.ui.test.hasText(step.drop(8), substring = true))[0].performClick()
                 // A tap on the first thing so called.
                 step.startsWith("tap ") -> rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(step.drop(4), substring = true))[0].performClick()
                 step.startsWith("wait ") -> run(step.drop(5).toLong())

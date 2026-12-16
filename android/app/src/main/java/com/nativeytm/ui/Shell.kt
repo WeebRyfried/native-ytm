@@ -57,6 +57,7 @@ import com.nativeytm.ui.pages.LibraryPage
 import com.nativeytm.ui.pages.LocalAlbumPage
 import com.nativeytm.ui.pages.SearchPage
 import com.nativeytm.ui.pages.TopBar
+import com.nativeytm.ui.player.ElsewhereBar
 import com.nativeytm.ui.player.NowPlaying
 import com.nativeytm.ui.player.PlayerBar
 import com.nativeytm.ui.player.SidePanel
@@ -103,6 +104,7 @@ fun Shell() {
                 if (wide) SidePanel()
             }
             Column(Modifier.background(if (look.washed) look.player.copy(alpha = 0.55f) else look.player)) {
+                ElsewhereBar(wide || rail)
                 if (player.track != null) PlayerBar(wide)
                 if (wide || rail) Spacer(Modifier.navigationBarsPadding()) else BottomBar(page.route)
             }

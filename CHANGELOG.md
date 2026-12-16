@@ -4,6 +4,14 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.6 — 17 December 2026
+
+Your devices: see and control Native YTM on your other devices, and move the music between them.
+
+- **Your devices.** Every copy of the app signed in to the same YouTube Music account, on a PC, a phone or a tablet, now sees the others by name. When another one plays and this one doesn't, a strip above the player bar shows what it plays, with previous, play or pause, and next; **Play here** brings the music over.
+- **Move the music.** The Devices button (in the player bar, or the full player on a phone) lists them with what each plays: pick one and the song goes there, with what comes next and its place in the song.
+- **On or off.** Settings, Sharing: Control your other devices. On to begin with.
+
 ## 0.5.5 — 16 December 2026
 
 Native YTM on Android, and one version number for Windows and Android from here on.

@@ -373,6 +373,24 @@ class MenuScope(private val column: ColumnScope, private val close: () -> Unit) 
         Text(text, style = regular(15.0), color = look.text)
     }
 
+    /** An entry with a second line under it; the one in use in the accent. */
+    @Composable
+    fun Entry(@DrawableRes icon: Int, text: String, line: String, active: Boolean, onClick: () -> Unit) = Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) { close(); onClick() }
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val tint = if (active) look.accentText else look.text
+        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = tint)
+        Column(Modifier.weight(1f)) {
+            Text(text, style = medium(15.0), color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line.isNotEmpty()) Text(line, style = regular(13.0), color = look.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
     /** One of a few choices, the one made ticked. */
     @Composable
     fun Choice(text: String, chosen: Boolean, onClick: () -> Unit) = Row(

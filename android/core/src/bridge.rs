@@ -279,6 +279,7 @@ impl Teller {
         self.lyrics(app);
         self.send("downloads", &downloads(app));
         self.send("together", &together(app));
+        self.send("devices", &devices(app));
         self.send("tools", &tools(app));
         // The rest is read through only when something may have changed it,
         // or now and then.
@@ -580,6 +581,34 @@ fn together(app: &App) -> Value {
         "available": !relay.is_empty(), "session": session, "name": app.together_name(),
         "pictures": app.together_pictures().into_iter().map(|(source, url)| json!({ "source": source, "url": url })).collect::<Vec<_>>(),
         "picture": app.settings.together_picture, "invite_url": app.together.invite_url(&relay), "draft": app.together.draft,
+    })
+}
+
+/// The account's other devices: each with what it plays, where it was and
+/// when (this phone's clock, ms), for the interface to move on from; and
+/// the one shown here, if any.
+fn devices(app: &App) -> Value {
+    let me = &app.devices.me;
+    let list: Vec<Value> = app
+        .devices
+        .list
+        .iter()
+        .map(|d| {
+            let (pos, at) = app.devices.anchor(d).unwrap_or((0.0, 0));
+            let state = d.state.as_ref();
+            json!({
+                "id": d.id, "name": d.name, "kind": d.kind,
+                "track": state.and_then(|s| s.track.clone()),
+                "playing": state.is_some_and(|s| s.playing),
+                "pos": pos, "at": at,
+            })
+        })
+        .collect();
+    json!({
+        "on": app.devices.joined(),
+        "me": { "id": me.id, "name": me.name, "kind": me.kind },
+        "list": list,
+        "shown": app.device_shown().map(|d| d.id.clone()),
     })
 }
 

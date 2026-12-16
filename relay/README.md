@@ -11,6 +11,15 @@ Free on Cloudflare's Workers plan: sockets hibernate between messages, so a
 quiet room costs nothing, and if the daily free limits were ever reached the
 relay would stop until the next day rather than bill anything.
 
+## Your devices
+
+The same Worker also lets the app's copies on one person's devices find each
+other (`/d/<account>`, a Durable Object per account): each copy signed in to
+the same YouTube Music account connects while it is open, says its name (the
+PC's, or the phone's) and what it plays, and passes commands to the others
+(play, pause, skip, or "play it here"). `<account>` is a SHA-256 the apps
+make of the account's handle, so the relay never learns whose account it is.
+
 ## Deploying (once)
 
 Needs Node.js and a free Cloudflare account.
@@ -46,6 +55,12 @@ the second with `NATIVE_YTM_PROFILE` set to another folder and
 `NATIVE_YTM_ROUTE = "join:<room>|together"`.
 
 ## What it keeps
+
+For your devices: per device, only while it is connected, its name, kind,
+app version and what it last said it plays; when the last one goes, nothing
+is left.
+
+For Listen together:
 
 Per room, only while it is open: the host key's SHA-256, the last thing
 played and the host's queue, what listeners may do, the last 50 chat lines,
