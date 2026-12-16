@@ -211,16 +211,17 @@ private fun PhoneBar(player: PlayerState, track: Track, seek: Seek) {
 // ---- The desktop's bar -----------------------------------------------------------------
 
 /** The bar's optional icons, the least needed first: when it is too narrow for them all they go in this order, so nothing overlaps. */
-private enum class Extra { Visualiser, LastFm, FullView, Together, Dislike, Repeat, Shuffle, Lyrics, Like, Queue }
+private enum class Extra { Visualiser, LastFm, FullView, Together, Devices, Dislike, Repeat, Shuffle, Lyrics, Like, Queue }
 
 /** The narrowest the song's title and artists get before icons go. */
 private const val MIN_TEXT = 150f
 private const val ICON = 38f
 
 /** Which icons fit in [room] dp. */
-private fun fit(room: Float, left: Float, local: Boolean, lastfm: Boolean): Set<Extra> {
+private fun fit(room: Float, left: Float, local: Boolean, lastfm: Boolean, devices: Boolean): Set<Extra> {
     fun width(extra: Extra) = when (extra) {
         Extra.LastFm -> if (lastfm) 60 + 12 + ICON + 12 else 0f
+        Extra.Devices -> if (devices) ICON + 2 else 0f
         Extra.Dislike, Extra.Like -> if (local) 0f else ICON + 12
         else -> ICON + 2
     }
@@ -238,7 +239,8 @@ private fun WideBar(player: PlayerState, track: Track, full: Boolean, live: Bool
     val settings by Core.settings.collectAsStateWithLifecycle()
     val lastfm = tools.lastfm.status == "Connected" && !track.isLocal && track.artists.isNotEmpty()
     val left = minOf(260.dp, maxWidth * 0.3f)
-    val shown = fit(maxWidth.value, left.value, track.isLocal, lastfm)
+    val devices by Core.devices.collectAsStateWithLifecycle()
+    val shown = fit(maxWidth.value, left.value, track.isLocal, lastfm, devices.list.isNotEmpty())
     val button = Modifier.size(ICON.dp)
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(left), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
@@ -273,6 +275,7 @@ private fun WideBar(player: PlayerState, track: Track, full: Boolean, live: Bool
             // closes.
             val here = if (full) player.fullTab else Beside.tab.takeIf { settings.bool("side_panel") }
             fun pick(tab: SideTab) = if (here == tab && !full) Core.send("ToggleSidePanel") else showTab(tab)
+            if (Extra.Devices in shown) DevicesButton(button)
             if (Extra.Repeat in shown) RepeatButton(player, button)
             if (Extra.Shuffle in shown) ShuffleButton(player, button)
             if (Extra.Together in shown) TogetherButton(here == SideTab.Together, button) { pick(SideTab.Together) }

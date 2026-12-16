@@ -33,9 +33,10 @@ const SHUFFLE: usize = 8;
 const LYRICS: usize = 9;
 const LIKE: usize = 10;
 const QUEUE: usize = 11;
+const DEVICES: usize = 12;
 
 /// What the bar shows of its optional icons.
-type Fit = [bool; 12];
+type Fit = [bool; 13];
 
 /// An icon button's width at `size`, as `widgets::icon_button` makes it.
 fn icon_w(size: f32) -> f32 {
@@ -52,7 +53,7 @@ fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
     // Each icon's width with its gap; none for one that isn't there at all.
     let gap_right = 2.0;
     let gap_middle = 12.0;
-    let mut width = [0.0f32; 12];
+    let mut width = [0.0f32; 13];
     width[VISUALISER] = icon_w(20.0) + gap_right;
     width[LASTFM] = if lastfm { 60.0 + gap_middle + icon_w(20.0) + gap_middle } else { 0.0 };
     width[FULLSCREEN] = icon_w(18.0) + gap_right;
@@ -65,6 +66,9 @@ fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
     width[LYRICS] = icon_w(20.0) + gap_right;
     width[LIKE] = width[DISLIKE];
     width[QUEUE] = icon_w(20.0) + gap_right;
+    // Only with another of the account's devices about.
+    let devices = !app.devices.list.is_empty();
+    width[DEVICES] = if devices { icon_w(20.0) + gap_right } else { 0.0 };
     let middle_items = [LASTFM, DISLIKE, LIKE];
     // Always there: the transport, the mute button, and with a song its
     // artwork, the narrowest its names get, and More.
@@ -77,17 +81,19 @@ fn fit(app: &App, room: f32, left_w: f32) -> (Fit, f32) {
         .chain((!together_late).then_some(TOGETHER))
         .chain([SLIDER])
         .chain(together_late.then_some(TOGETHER))
+        .chain([DEVICES])
         .chain([DISLIKE, REPEAT, SHUFFLE, LYRICS, LIKE, QUEUE])
         .collect();
-    let mut shown: Fit = [true; 12];
-    let total = |shown: &Fit| base + (0..12).filter(|&i| shown[i]).map(|i| width[i]).sum::<f32>();
+    let mut shown: Fit = [true; 13];
+    shown[DEVICES] = devices;
+    let total = |shown: &Fit| base + (0..13).filter(|&i| shown[i]).map(|i| width[i]).sum::<f32>();
     for &i in &order {
         if total(&shown) <= room {
             break;
         }
         shown[i] = false;
     }
-    let right = icon_w(20.0) + (0..12).filter(|&i| shown[i] && !middle_items.contains(&i)).map(|i| width[i]).sum::<f32>();
+    let right = icon_w(20.0) + (0..13).filter(|&i| shown[i] && !middle_items.contains(&i)).map(|i| width[i]).sum::<f32>();
     (shown, right)
 }
 
@@ -417,8 +423,20 @@ fn extras(app: &mut App, ui: &mut Ui, shown: &Fit) {
     }
     visualiser_button(app, ui, shown);
     side_buttons(app, ui, shown);
+    devices_button(app, ui, shown);
     ui.add_space(8.0);
     volume(app, ui, shown[SLIDER]);
+}
+
+/// The account's other devices: what each plays, and the music moved to
+/// one. In the accent while another plays.
+fn devices_button(app: &mut App, ui: &mut Ui, shown: &Fit) {
+    if !shown[DEVICES] {
+        return;
+    }
+    let elsewhere = app.device_shown().is_some();
+    let r = widgets::icon_button(ui, Icon::Devices, 20.0, if elsewhere { theme::accent_text() } else { theme::text_dim() }, "Your devices");
+    egui::Popup::menu(&r).show(|ui| super::devices::menu(app, ui));
 }
 
 /// The visualiser: a click turns it on or off; the right button picks how

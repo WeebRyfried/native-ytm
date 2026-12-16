@@ -106,6 +106,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("robolectric.graphicsMode", "NATIVE")
     systemProperty("robolectric.pixelCopyRenderMode", "hardware")
     System.getProperties().filterKeys { it.toString().startsWith("ytm.") }.forEach { (k, v) -> systemProperty(k.toString(), v) }
+    // `-Dytm.env.NAME=value`: the engine's own test switches (NATIVE_YTM_RELAY…).
+    System.getProperties().filterKeys { it.toString().startsWith("ytm.env.") }.forEach { (k, v) -> environment(k.toString().removePrefix("ytm.env."), v) }
     maxHeapSize = "3g"
     testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }

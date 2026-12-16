@@ -319,6 +319,7 @@ private fun Controls(player: PlayerState, track: Track, seek: Seek, shade: Boole
             }
             // The visualiser's styles are in the menu.
             TogetherButton(false) { showTab(SideTab.Together) }
+            DevicesButton()
             MoreButton(track, player.uid)
         }
     }

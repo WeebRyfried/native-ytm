@@ -7,6 +7,7 @@ pub mod app;
 pub mod backend;
 pub mod cache;
 pub mod changelog;
+pub mod devices;
 pub mod discord;
 pub mod images;
 pub mod kept_pages;

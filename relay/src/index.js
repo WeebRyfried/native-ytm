@@ -8,10 +8,14 @@
 //   GET /j/<room>    the page Discord's "Listen along" button opens: it hands
 //                    the room to the app (native-ytm://join/<room>)
 //   GET /ws/<room>   the app's WebSocket into the room
+//   GET /d/<account> the app's WebSocket among the other devices signed in to
+//                    the same YouTube Music account (<account>: a hash the
+//                    apps make of it), to see and control what each plays
 
 import { DurableObject } from "cloudflare:workers";
 
 const ROOM = /^[A-Za-z0-9]{16,32}$/;
+const ACCOUNT = /^[a-f0-9]{64}$/;
 const VIDEO = /^[A-Za-z0-9_-]{11}$/;
 const DOWNLOAD = "https://github.com/WeebRyfried/native-ytm/releases/latest";
 
@@ -22,6 +26,10 @@ const MOST_PEOPLE = 16;
 const HOST_GRACE_MS = 60_000;
 const CHAT_KEPT = 50;
 const CHAT_LONGEST = 500;
+/// At most this many devices on one account.
+const MOST_DEVICES = 12;
+/// What a device plays is passed on up to this size (a song's details).
+const STATE_LARGEST = 8_192;
 
 export default {
   async fetch(request, env) {
@@ -31,6 +39,12 @@ export default {
       return new Response("Native YTM's Listen together relay.\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
     }
     const [kind, room] = parts;
+    if (parts.length === 2 && kind === "d" && ACCOUNT.test(room)) {
+      if (request.headers.get("Upgrade") !== "websocket") {
+        return new Response("Expected a WebSocket\n", { status: 426 });
+      }
+      return env.DEVICES.get(env.DEVICES.idFromName(room)).fetch(request);
+    }
     if (parts.length !== 2 || !ROOM.test(room)) {
       return new Response("Not found\n", { status: 404 });
     }
@@ -398,6 +412,168 @@ export class Room extends DurableObject {
     }
     try { ws.close(4000, reason); } catch {}
   }
+}
+
+/// One account's devices: each app signed in to the account keeps a socket
+/// here while it is open (hibernating while quiet), says what it is and what
+/// it plays, and passes commands to the others ("pause", "play this here").
+/// What each plays is kept only while it is connected; when the last one
+/// goes, nothing is left.
+export class Devices extends DurableObject {
+  async fetch(request) {
+    if (this.ctx.getWebSockets().length >= MOST_DEVICES + 2) {
+      return new Response("Full\n", { status: 503 });
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ hello: false, sent: [] });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, data) {
+    const me = ws.deserializeAttachment();
+    if (typeof data !== "string" || data.length > 65_536) {
+      return this.refuse(ws, "bad");
+    }
+    let message;
+    try {
+      message = JSON.parse(data);
+    } catch {
+      return this.refuse(ws, "bad");
+    }
+    // A few messages a second at most; more are dropped.
+    const now = Date.now();
+    me.sent = (me.sent || []).filter((t) => now - t < 5000);
+    if (me.sent.length >= 40) {
+      return;
+    }
+    me.sent.push(now);
+    ws.serializeAttachment(me);
+
+    if (!me.hello) {
+      if (message.t !== "hello") {
+        return this.refuse(ws, "bad");
+      }
+      return this.hello(ws, me, message);
+    }
+    switch (message.t) {
+      case "ping":
+        return send(ws, { t: "pong", c: Number(message.c) || 0, s: Date.now() });
+      case "state":
+        return this.state(me, message);
+      case "control":
+        return this.control(me, message);
+    }
+  }
+
+  async hello(ws, me, message) {
+    const id = typeof message.id === "string" && /^[A-Za-z0-9-]{8,64}$/.test(message.id) ? message.id : null;
+    if (!id) {
+      return this.refuse(ws, "bad");
+    }
+    // The same device again (a dropped connection not yet noticed): the
+    // older one goes.
+    for (const other of this.devices()) {
+      if (other.me.id === id && other.ws !== ws) {
+        other.ws.serializeAttachment({ ...other.me, hello: false });
+        try { other.ws.close(4000, "replaced"); } catch {}
+      }
+    }
+    if (this.devices().length >= MOST_DEVICES) {
+      return this.refuse(ws, "full");
+    }
+    me.id = id;
+    me.name = cleanText(message.name, 40) || "Device";
+    me.kind = ["computer", "phone", "tablet"].includes(message.kind) ? message.kind : "computer";
+    me.version = cleanVersion(message.version);
+    me.hello = true;
+    ws.serializeAttachment(me);
+    await this.ctx.storage.delete("state:" + id);
+    const others = this.devices().filter((d) => d.ws !== ws);
+    const states = await this.ctx.storage.get(others.map((d) => "state:" + d.me.id));
+    send(ws, {
+      t: "welcome",
+      you: id,
+      devices: others.map((d) => deviceOf(d.me, states.get("state:" + d.me.id))),
+    });
+    this.broadcast({ t: "joined", device: deviceOf(me, null) }, ws);
+  }
+
+  /// What a device plays: kept, and passed to the others with the relay's
+  /// clock, so they can tell where it is since.
+  async state(me, message) {
+    const track = message.track && typeof message.track === "object" && JSON.stringify(message.track).length <= STATE_LARGEST ? message.track : null;
+    const state = {
+      track,
+      pos: Math.max(0, Number(message.pos) || 0),
+      playing: !!message.playing,
+      volume: Math.min(1, Math.max(0, Number(message.volume) || 0)),
+      s: Date.now(),
+    };
+    await this.ctx.storage.put("state:" + me.id, state);
+    this.broadcast({ t: "state", id: me.id, state }, null, me.id);
+  }
+
+  /// A command for one device, from another.
+  control(me, message) {
+    if (!message.cmd || typeof message.cmd !== "object" || typeof message.to !== "string") {
+      return;
+    }
+    const to = this.devices().find((d) => d.me.id === message.to);
+    if (to) {
+      send(to.ws, { t: "control", from: me.id, cmd: message.cmd });
+    }
+  }
+
+  async webSocketClose(ws) {
+    await this.gone(ws);
+  }
+
+  async webSocketError(ws) {
+    await this.gone(ws);
+  }
+
+  async gone(ws) {
+    const me = ws.deserializeAttachment();
+    if (!me || !me.hello) return;
+    ws.serializeAttachment({ ...me, hello: false });
+    if (!this.devices().some((d) => d.me.id === me.id)) {
+      await this.ctx.storage.delete("state:" + me.id);
+      this.broadcast({ t: "left", id: me.id }, ws);
+    }
+    if (this.devices().length === 0) {
+      await this.ctx.storage.deleteAll();
+    }
+  }
+
+  /// Every device that said hello and is still connected.
+  devices() {
+    const out = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      const me = ws.deserializeAttachment();
+      if (me && me.hello && ws.readyState === 1) out.push({ ws, me });
+    }
+    return out;
+  }
+
+  broadcast(message, except, exceptId) {
+    const text = JSON.stringify(message);
+    for (const d of this.devices()) {
+      if (d.ws !== except && (!exceptId || d.me.id !== exceptId)) {
+        try { d.ws.send(text); } catch {}
+      }
+    }
+  }
+
+  refuse(ws, reason) {
+    send(ws, { t: "closed", reason });
+    try { ws.close(4000, reason); } catch {}
+  }
+}
+
+function deviceOf(me, state) {
+  return { id: me.id, name: me.name, kind: me.kind, version: me.version, state: state || null };
 }
 
 function send(ws, message) {

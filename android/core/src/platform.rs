@@ -7,6 +7,16 @@ use std::sync::atomic::Ordering;
 use crate::host;
 
 /// The saved cookie, if there is one this phone can open.
+/// This phone or tablet as the account's other devices see it: the name
+/// it was given (else its model), and which it is.
+pub fn device() -> (String, crate::devices::Kind) {
+    let said = host::call("device", "").unwrap_or_default();
+    let (name, kind) = said.split_once('\n').unwrap_or((said.as_str(), "phone"));
+    let kind = if kind.trim() == "tablet" { crate::devices::Kind::Tablet } else { crate::devices::Kind::Phone };
+    let name = name.trim();
+    (if name.is_empty() { "Android".to_owned() } else { name.to_owned() }, kind)
+}
+
 pub fn load_cookie(path: &Path) -> Option<String> {
     let sealed = std::fs::read_to_string(path).ok()?;
     host::call("unseal", &sealed).ok().filter(|s| !s.is_empty())

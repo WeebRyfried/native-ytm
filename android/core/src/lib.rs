@@ -8,6 +8,7 @@ pub mod app;
 pub mod audio;
 pub mod backend;
 pub mod cache;
+pub mod devices;
 pub mod changelog;
 pub mod host;
 pub mod images;

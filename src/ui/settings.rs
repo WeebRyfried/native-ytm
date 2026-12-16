@@ -697,6 +697,8 @@ fn connections(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
         if app.signed_in {
             divider(ui);
             toggle_row(ui, "Add songs to your YouTube history", "Songs you play shape your recommendations.", &mut draft.history);
+            divider(ui);
+            toggle_row(ui, "Control your other devices", "See and control Native YTM on your other devices signed in to this account, and let them control this one.", &mut draft.devices);
         }
         divider(ui);
         match app.lastfm.status() {

@@ -121,6 +121,13 @@ object Phone : Native.Host {
                 app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Link", arg))
             }
             "free_space" -> return StatFs(app.filesDir.path).availableBytes.toString()
+            // As the account's other devices see this one: the name it was given, else its model.
+            "device" -> {
+                val given = android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+                val name = given?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+                val tablet = app.resources.configuration.smallestScreenWidthDp >= 600
+                return "$name\n${if (tablet) "tablet" else "phone"}"
+            }
             "lyrics_check" -> return LyricsCheck.obtain(app, arg)
             "pick_folder" -> main.post { pickFolder?.invoke() }
             "install" -> install(File(arg))
