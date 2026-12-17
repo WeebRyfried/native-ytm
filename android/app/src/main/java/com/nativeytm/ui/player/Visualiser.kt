@@ -66,7 +66,8 @@ enum class VisualiserFocus(val label: String) { All("Everything"), Drums("Drums"
 fun Visualiser(modifier: Modifier = Modifier, live: Boolean = true, shade: Color = look.player) {
     val settings by Core.settings.collectAsStateWithLifecycle()
     val player by Core.player.collectAsStateWithLifecycle()
-    val moving = live && player.playing && settings.bool("visualiser", true)
+    // It hears this device: not with the bar on another.
+    val moving = live && player.playing && player.device == null && settings.bool("visualiser", true)
     val shown = animateFloatAsState(if (moving) 1f else 0f, tween(if (moving) 350 else 600, easing = LinearEasing), label = "visualiser")
     val gone by remember { derivedStateOf { shown.value == 0f } }
     if (!live || gone && !moving) return

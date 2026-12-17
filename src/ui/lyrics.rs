@@ -246,7 +246,8 @@ fn fade_out(words: &[Word], span: Option<(f64, f64, &str)>) -> f32 {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui, big: bool) {
-    let Some(track) = app.current().cloned() else {
+    // The bar's song: this device's, or the one connected to.
+    let Some(track) = app.bar_track().cloned() else {
         message(ui, "Play a song to see its lyrics");
         return;
     };
@@ -721,9 +722,9 @@ fn synced(app: &mut App, ui: &mut Ui, video_id: &str, lyrics: &Lyrics, all: &[&L
 
     // Lyrics a little early or late for this recording: moved, per song.
     let offset = app.personal.lyric_offset(video_id);
-    let heard = app.position() - offset;
+    let heard = app.bar_position() - offset;
     let position = heard + LEAD;
-    let playing = app.playing();
+    let playing = app.bar_playing();
     // The lines being sung: one, or more when singers overlap.
     let over = &timeline.over;
     let active: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].time <= position && position < over[i]).collect();

@@ -128,7 +128,7 @@ fn wash(app: &mut App, ui: &mut egui::Ui, open: f32) {
     // shows here.
     ui.spacing_mut().scroll.fade.strength = 0.0;
     let screen = ui.max_rect();
-    let url = app.current().and_then(|t| t.thumbnail.clone());
+    let url = app.bar_track().and_then(|t| t.thumbnail.clone());
     let levels = now_playing::FULL_VIEW_LEVELS;
     if open < 1.0 {
         now_playing::backdrop(app, ui, screen, screen, url.as_deref(), None, levels);
@@ -146,7 +146,7 @@ fn wash(app: &mut App, ui: &mut egui::Ui, open: f32) {
 fn under_title_bar(app: &mut App, ui: &mut egui::Ui, open: f32) {
     let screen = ui.max_rect();
     let strip = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + titlebar::HEIGHT));
-    let url = app.current().and_then(|t| t.thumbnail.clone());
+    let url = app.bar_track().and_then(|t| t.thumbnail.clone());
     let mut layer = ui.new_child(egui::UiBuilder::new().id_salt("under-title-bar").max_rect(screen));
     layer.multiply_opacity(theme::ease_out(open));
     now_playing::backdrop(app, &layer, screen, strip, url.as_deref(), None, now_playing::FULL_VIEW_LEVELS);

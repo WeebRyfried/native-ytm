@@ -120,8 +120,7 @@ fun NowPlaying(wide: Boolean) {
         // shape.
         val desktop = wide && maxHeight >= 560.dp
         val upright = !desktop && maxHeight >= maxWidth
-        // Another device's music has no tabs here: what plays next and the words are its own.
-        val open by rememberUpdatedState(panelOpen(settings.bool("full_art_only"), desktop) && player.device == null)
+        val open by rememberUpdatedState(panelOpen(settings.bool("full_art_only"), desktop))
         val line by rememberUpdatedState(open && upright)
         KeepAwake(open && player.fullTab == SideTab.Lyrics && player.playing)
         Box(
@@ -537,9 +536,7 @@ private fun Desktop(deck: Deck, player: PlayerState, track: Track, open: Boolean
             }
             Titles(deck, player, track, Modifier.layoutId("titles"), big, plays = false)
             DeckView(deck, Modifier.layoutId("deck"))
-            // Another device's music has no tabs here: no arrow either.
-            val arrow = Modifier.layoutId("arrow").graphicsLayer { alpha = if (player.device != null) 0f else 1f }
-            IconButton(if (open) R.drawable.ic_chevron_right else R.drawable.ic_chevron_left, if (open) "Hide the tabs" else "Show the tabs", arrow, 18.dp, look.textDim, enabled = player.device == null) {
+            IconButton(if (open) R.drawable.ic_chevron_right else R.drawable.ic_chevron_left, if (open) "Hide the tabs" else "Show the tabs", Modifier.layoutId("arrow"), 18.dp, look.textDim) {
                 Core.send("ToggleFullArtOnly")
             }
             CloseButton(Modifier.layoutId("close"))

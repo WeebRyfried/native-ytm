@@ -44,8 +44,8 @@ import com.nativeytm.ui.white
 
 // The account's devices (src/devices.rs, src/app/devices.rs), behind the
 // Devices button. Each plays its own music. Picking one connects the player
-// bar to it, to show and control what plays there; picking this one, or
-// Disconnect, brings it back. Music moves only with "Move here".
+// bar to it, to show and control what plays there; picking this one brings it
+// back. Music moves only with "Move here".
 
 @DrawableRes
 internal fun deviceIcon(kind: String) = when (kind) {
@@ -64,7 +64,7 @@ internal fun DevicesButton(modifier: Modifier = Modifier, size: Dp = 20.dp) {
     if (open) DevicesMenu { open = false }
 }
 
-/** This device, then the others with what each plays: a tap connects to one; "Move here" moves the bar's music to it. */
+/** This device, then the others with what each plays: a tap connects to one (this one brings the bar back); "Move here" moves the bar's music to it. */
 @Composable
 internal fun DevicesMenu(onClose: () -> Unit) {
     val devices by Core.devices.collectAsStateWithLifecycle()
@@ -85,17 +85,13 @@ internal fun DevicesMenu(onClose: () -> Unit) {
             val move = ("Move here" to { Core.send("MoveTo", device.id) }).takeIf { !active && !device.away && music != null && !music.isLocal }
             Entry(deviceIcon(device.kind), device.name, what, active, move) { Core.send("Connect", device.id) }
         }
-        if (connected != null) {
-            Divider()
-            Entry(R.drawable.ic_x, "Disconnect") { Core.send("Disconnect") }
-        }
     }
 }
 
 /**
  * Under the title, while the bar is connected to another device: "Playing on X" in the accent
  * ("Connected to X" with nothing playing there, "Reconnecting to X…" while it is away; [short],
- * on a phone's bar, the name alone). A tap opens the devices; the cross disconnects.
+ * on a phone's bar, the name alone). A tap opens the devices, where picking this one brings the bar back.
  */
 @Composable
 internal fun PlayingOn(player: PlayerState, short: Boolean = false) {
@@ -107,16 +103,13 @@ internal fun PlayingOn(player: PlayerState, short: Boolean = false) {
         player.track != null -> if (short) name else "Playing on $name"
         else -> "Connected to $name"
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f, fill = false).clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Your devices") { open = true },
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(deviceIcon(player.deviceKind)), null, Modifier.size(13.dp), tint = color)
-            Text(words, style = regular(13.0), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        IconButton(R.drawable.ic_x, "Disconnect", Modifier.size(24.dp), 12.dp, look.textDim) { Core.send("Disconnect") }
+    Row(
+        Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Your devices") { open = true }.padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(deviceIcon(player.deviceKind)), null, Modifier.size(13.dp), tint = color)
+        Text(words, style = regular(13.0), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (open) DevicesMenu { open = false }
 }
