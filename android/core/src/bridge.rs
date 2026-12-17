@@ -339,7 +339,7 @@ impl Teller {
     }
 
     fn theme(&mut self, app: &mut App) {
-        let url = app.current().and_then(|t| t.thumbnail.clone());
+        let url = app.bar_track().and_then(|t| t.thumbnail.clone());
         if let Some(url) = url.filter(|url| self.wash.as_ref().is_none_or(|(u, _)| u != url))
             && let Some(wash) = app.images.backdrop(&url)
         {
@@ -369,7 +369,7 @@ impl Teller {
     }
 
     fn lyrics(&mut self, app: &mut App) {
-        let Some(id) = app.current().map(|t| t.video_id.clone()) else {
+        let Some(id) = app.bar_track().map(|t| t.video_id.clone()) else {
             self.send("lyrics", &json!({ "video_id": null, "state": "none", "offset": 0.0 }));
             return;
         };

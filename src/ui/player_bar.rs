@@ -344,15 +344,17 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
         if let Some(album) = &track.album {
             links.push(album.clone());
         }
-        if let Some((name, kind, live)) = &remote {
-            on_line = Some(device_line(ui, name, *kind, *live, true, text_w));
+        if let Some(remote) = &remote {
+            on_line = Some(device_line(ui, remote, true, text_w));
         } else if links.is_empty() {
             widgets::clipped_label(ui, track.extra.as_deref().unwrap_or(""), theme::regular(13.0), theme::text_dim(), text_w, Sense::hover());
         } else {
             widgets::links(ui, &mut cx, &links, theme::regular(13.0), theme::text_dim(), text_w);
         }
     });
-    device_line_actions(app, on_line);
+    if let Some(line) = on_line {
+        egui::Popup::menu(&line).show(|ui| super::devices::menu(app, ui));
+    }
     let like = app.now.like.filter(|_| remote.is_none() && app.now.video_id == track.video_id);
     let (dislike_icon, like_icon) = match like {
         Some(Like::Liked) => (Icon::Dislike, Icon::Liked),
@@ -428,59 +430,44 @@ fn now(app: &mut App, ui: &mut Ui, shown: &Fit) {
 
 /// The line saying which device the bar is connected to, under the title:
 /// "Playing on X" (or "Connected to X" with nothing playing there, or
-/// "Reconnecting to X…" while it is away), which opens the devices, and a
-/// cross that disconnects.
-fn device_line(ui: &mut Ui, name: &str, kind: crate::devices::Kind, live: bool, playing: bool, width: f32) -> (egui::Response, bool) {
-    let mut disconnect = false;
-    let label = ui
+/// "Reconnecting to X…" while it is away). A click opens the devices, where
+/// picking this one brings the bar back.
+fn device_line(ui: &mut Ui, (name, kind, live): &(String, crate::devices::Kind, bool), playing: bool, width: f32) -> egui::Response {
+    ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let color = if live { theme::accent_text() } else { theme::text_dim() };
+            let color = if *live { theme::accent_text() } else { theme::text_dim() };
             let (spot, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-            super::devices::icon(kind).image(color, 14.0).paint_at(ui, spot);
+            super::devices::icon(*kind).image(color, 14.0).paint_at(ui, spot);
             let words = match (live, playing) {
                 (false, _) => format!("Reconnecting to {name}\u{2026}"),
                 (true, true) => format!("Playing on {name}"),
                 (true, false) => format!("Connected to {name}"),
             };
-            let label = widgets::clipped_label(ui, &words, theme::regular(13.0), color, (width - 46.0).max(40.0), Sense::click())
+            widgets::clipped_label(ui, &words, theme::regular(13.0), color, (width - 20.0).max(40.0), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Your devices");
-            disconnect = widgets::icon_button(ui, Icon::Close, 12.0, theme::text_dim(), "Disconnect").clicked();
-            label
+                .on_hover_text("Your devices")
         })
-        .inner;
-    (label, disconnect)
-}
-
-/// What the device line asked: the devices, or to disconnect.
-fn device_line_actions(app: &mut App, line: Option<(egui::Response, bool)>) {
-    let Some((label, disconnect)) = line else {
-        return;
-    };
-    if disconnect {
-        app.actions.push(Action::Disconnect);
-    }
-    egui::Popup::menu(&label).show(|ui| super::devices::menu(app, ui));
+        .inner
 }
 
 /// Connected to another device that plays nothing: its icon where the
 /// artwork goes, and which it is.
-fn connected_idle(app: &mut App, ui: &mut Ui, (name, kind, live): (String, crate::devices::Kind, bool)) {
+fn connected_idle(app: &mut App, ui: &mut Ui, remote: (String, crate::devices::Kind, bool)) {
     let width = ui.available_width();
     ui.spacing_mut().item_spacing.x = 12.0;
     let (art, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
     ui.painter().rect_filled(art, CornerRadius::same(8), theme::surface_hover());
-    super::devices::icon(kind).image(theme::text_dim(), 24.0).paint_at(ui, Rect::from_center_size(art.center(), Vec2::splat(24.0)));
+    super::devices::icon(remote.1).image(theme::text_dim(), 24.0).paint_at(ui, Rect::from_center_size(art.center(), Vec2::splat(24.0)));
     let text_w = (width - 60.0).max(60.0);
     let line = ui
         .allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             widgets::clipped_label(ui, "Nothing playing", theme::medium(15.0), theme::text_dim(), text_w, Sense::hover());
-            device_line(ui, &name, kind, live, false, text_w)
+            device_line(ui, &remote, false, text_w)
         })
         .inner;
-    device_line_actions(app, Some(line));
+    egui::Popup::menu(&line).show(|ui| super::devices::menu(app, ui));
 }
 
 /// Nothing here, and music on another device: what plays there, and a

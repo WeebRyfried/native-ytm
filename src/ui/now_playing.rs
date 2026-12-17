@@ -65,7 +65,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     let narrow = content.width() < 820.0;
     // The tabs slide away (the arrow between them and the artwork), and the
     // artwork grows into the middle.
-    let away = ui.ctx().animate_bool_with_time(egui::Id::new("full-art-only"), app.settings.full_art_only || remote.is_some(), 0.28);
+    let away = ui.ctx().animate_bool_with_time(egui::Id::new("full-art-only"), app.settings.full_art_only, 0.28);
     let away = theme::ease_out(away);
     let right_w = (if narrow { content.width() * 0.48 } else { (content.width() * 0.4).clamp(360.0, 560.0) }) * (1.0 - away);
     let gap = (if narrow { 32.0 } else { (content.width() * 0.07).clamp(56.0, 112.0) }) * (1.0 - away);
@@ -151,8 +151,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
 
     // The arrow: in the gap beside the artwork, pointing at the tabs to put
     // them away; with them away, at the right edge, to bring them back.
-    // (Another device's music has no tabs here.)
-    if remote.is_none() {
+    {
         let shown_x = (art.right() + right.left()) / 2.0;
         let away_x = content.right() - 4.0;
         let x = shown_x + (away_x - shown_x) * away;

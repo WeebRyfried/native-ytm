@@ -34,7 +34,7 @@ impl App {
             self.art_theme = ArtTheme::default();
             return;
         }
-        let url = self.current().and_then(|t| t.thumbnail.clone());
+        let url = self.bar_track().and_then(|t| t.thumbnail.clone());
         let wanted = url.and_then(|url| self.images.seed(&url));
         let state = &mut self.art_theme;
         // Nothing playing yet, or its artwork still coming: the look stays.

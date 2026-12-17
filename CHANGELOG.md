@@ -4,6 +4,16 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.9 — 17 December 2026
+
+The devices, tidied: one way to disconnect, and the connected device's song everywhere it shows.
+
+- **One way back.** Pick This device in the devices list to disconnect. The × beside "Playing on …" and the separate Disconnect row are gone.
+- **Lyrics follow.** While connected, the lyrics are the connected device's song, in time with it, on Windows and Android, the full player included.
+- **The Artwork look follows.** The app's colours follow the connected device's song too.
+- **A smaller devices list.** On Windows it's only as wide as the names in it.
+- **No visualiser for another device.** On Android it no longer draws this device's sound under another device's song.
+
 ## 0.5.8 — 17 December 2026
 
 Your devices each play their own music now. Connect to one to control it, disconnect to come back, and move music between them only when you ask.

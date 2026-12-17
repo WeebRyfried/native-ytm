@@ -1698,9 +1698,16 @@ impl App {
     /// `again`: the sources asked once more, whatever is on disk or on
     /// screen (which stays until the answer comes).
     fn ask_lyrics(&mut self, again: bool) {
-        let Some(track) = self.current().cloned() else {
+        let Some(track) = self.bar_track().cloned() else {
             return;
         };
+        // Another device's song: looked up on its own, as the next one is.
+        if self.remote().is_some() {
+            if again || !self.lyrics.contains_key(&track.video_id) {
+                self.look_up_lyrics(&track, again);
+            }
+            return;
+        }
         // Found before: from disk, at once and offline too.
         if !self.lyrics.contains_key(&track.video_id)
             && let Some(kept) = self.lyrics_cache.get(&track.video_id, self.settings.synced_lyrics)
@@ -1762,15 +1769,24 @@ impl App {
         if !self.lyrics_shown() || !self.online() || self.lyrics.contains_key(&track.video_id) {
             return;
         }
-        if let Some(kept) = self.lyrics_cache.get(&track.video_id, self.settings.synced_lyrics) {
+        log::info!("looking up the lyrics of the next song, {}, ahead of it", track.title);
+        self.look_up_lyrics(track, false);
+    }
+
+    /// A song's lyrics, apart from the song playing here: the next one, or
+    /// another device's. From disk if found before, else from the sources;
+    /// `again`, from the sources, what is shown staying until they answer.
+    fn look_up_lyrics(&mut self, track: &Track, again: bool) {
+        if !again && let Some(kept) = self.lyrics_cache.get(&track.video_id, self.settings.synced_lyrics) {
             if kept.recheck {
                 self.lyrics_retry.insert(track.video_id.clone(), Instant::now());
             }
             self.lyrics.insert(track.video_id.clone(), Loadable::Ready(kept.lyrics.map(Arc::new)));
             return;
         }
-        self.lyrics.insert(track.video_id.clone(), Loadable::Loading);
-        log::info!("looking up the lyrics of the next song, {}, ahead of it", track.title);
+        if !matches!(self.lyrics.get(&track.video_id), Some(Loadable::Ready(Some(_)))) {
+            self.lyrics.insert(track.video_id.clone(), Loadable::Loading);
+        }
         if track.is_local() {
             // YouTube knows nothing of a song on this PC: LRCLIB alone.
             match self.lyrics_query(track) {
@@ -1799,7 +1815,7 @@ impl App {
     /// The lyrics on screen came back incomplete a while ago (LRCLIB out of
     /// reach, or limiting requests): ask again.
     fn retry_lyrics(&mut self) {
-        let Some(video_id) = self.current().map(|t| t.video_id.clone()) else {
+        let Some(video_id) = self.bar_track().map(|t| t.video_id.clone()) else {
             return;
         };
         if self.lyrics_retry.get(&video_id).is_some_and(|at| Instant::now() >= *at) && self.lyrics_shown() && self.online() {
@@ -3798,8 +3814,8 @@ impl App {
             }
             Action::RetryQuality => self.retry_quality(),
             Action::RetryLyrics => {
-                self.lyrics_retry.remove(&self.current().map(|t| t.video_id.clone()).unwrap_or_default());
-                if let Some(id) = self.current().map(|t| t.video_id.clone())
+                self.lyrics_retry.remove(&self.bar_track().map(|t| t.video_id.clone()).unwrap_or_default());
+                if let Some(id) = self.bar_track().map(|t| t.video_id.clone())
                     && !matches!(self.lyrics.get(&id), Some(Loadable::Ready(Some(_))))
                 {
                     self.lyrics.remove(&id);
