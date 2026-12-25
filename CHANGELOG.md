@@ -4,6 +4,18 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.10 — 26 December 2026
+
+Sign in with Google inside the Windows app, lyrics in time over Bluetooth, and a calmer full player.
+
+- **Sign in with Google on Windows.** Sign in opens Google's own page in a window of the app's, as on Android. Taking it from a browser, or pasting a cookie, is still there.
+- **Lyrics in time over Bluetooth.** Lines wait for the headphones' or speaker's delay: measured on Android, set in Settings on Windows. A song whose lyrics you moved by hand keeps your timing.
+- **A calmer full player.** The arrow and the UP NEXT and LYRICS names go away while nothing moves, and come back with the mouse or a touch.
+- **Messages under one name.** In Listen together, messages one person sends in a row share one name and picture.
+- **The next song's artwork.** On Android, swiping the artwork shows the next song's, not a blank card.
+- **Smoother long lines.** On Windows, a lyric that goes over two rows no longer catches at the start of the second.
+- **Sharp covers.** On Windows, some covers (a Recap's) no longer stay blurry after showing small.
+
 ## 0.5.9 — 17 December 2026
 
 The devices, tidied: one way to disconnect, and the connected device's song everywhere it shows.

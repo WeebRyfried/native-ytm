@@ -224,17 +224,13 @@ artwork stays within a budget.
    (Windows may ask before running a new download: **More info**, then
    **Run anyway**.)
 2. **Sign in**, if you like (browsing, search and playback need no
-   account). Google does not let third-party apps sign in to YouTube Music
-   directly, so the app uses your browser's session, as
-   [ytmusicapi](https://github.com/sigma67/ytmusicapi) does. Sign in at
-   <https://music.youtube.com> in your browser, then press **Sign in** in
-   the app: it takes the sign-in from the browser through
-   [yt-dlp](https://github.com/yt-dlp/yt-dlp) (which it offers to install
-   if you don't have it), and can do so by itself whenever you're signed
-   out. Firefox works; Chrome and Edge lock their sign-in away from other
-   apps, so for those copy the `cookie` header of a `music.youtube.com`
-   request from the developer tools (**F12**, **Network**) and choose
-   *Paste a cookie instead*.
+   account). **Sign in** opens Google's own page in a window of the app's
+   (Edge's WebView2, in private); the app takes only the cookies YouTube
+   Music is left with, never what you type. Or take the sign-in from
+   Firefox through [yt-dlp](https://github.com/yt-dlp/yt-dlp) (*From a
+   browser*; Chrome and Edge lock theirs away from other apps), or copy
+   the `cookie` header of a `music.youtube.com` request from a browser's
+   developer tools (**F12**, **Network**) and choose *Paste a cookie*.
 
    It is stored encrypted for your Windows account.
 3. **Premium quality** wants yt-dlp (installed from Settings, yt-dlp, and

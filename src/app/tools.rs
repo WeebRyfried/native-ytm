@@ -20,6 +20,8 @@ enum Event {
     Installed(Result<std::path::PathBuf, String>),
     Checked { version: Option<String>, latest: Result<String, String>, auto: bool },
     Updated(Result<String, String>),
+    /// Google's sign-in window: the cookie, none if it was closed.
+    Google(Result<Option<String>, String>),
     Cookies { auto: bool, result: Result<(&'static str, String), String> },
 }
 
@@ -30,6 +32,8 @@ pub struct Tools {
     pub job: Option<Job>,
     /// A browser is being asked for its sign-in.
     pub signing: bool,
+    /// Google's sign-in window, while it is open.
+    window: Option<tokio::task::JoinHandle<()>>,
     /// The sign-in being asked for was cancelled: its answer is let go.
     cancelled: bool,
     /// What the last check or update said, and whether it went wrong.
@@ -50,6 +54,10 @@ pub struct Tools {
 impl Tools {
     /// The sign-in from a browser under way is not wanted any more.
     pub fn cancel_sign_in(&mut self) {
+        if let Some(window) = self.window.take() {
+            // Its process goes with it.
+            window.abort();
+        }
         if self.signing {
             self.cancelled = true;
         }
@@ -62,6 +70,7 @@ impl Default for Tools {
             version: None,
             latest: None,
             job: None,
+            window: None,
             signing: false,
             cancelled: false,
             said: None,
@@ -155,6 +164,24 @@ impl App {
         });
     }
 
+    /// Opens Google's sign-in window, unless it is open.
+    pub(super) fn sign_in_with_google(&mut self) {
+        let Some(dialog) = &mut self.sign_in else {
+            return;
+        };
+        if self.tools.window.as_ref().is_some_and(|w| !w.is_finished()) {
+            return;
+        }
+        dialog.error = None;
+        dialog.busy = true;
+        let (tx, wake) = self.send_tool();
+        self.tools.window = Some(self.backend.runtime.spawn(async move {
+            let result = crate::google_sign_in::obtain().await.map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Event::Google(result));
+            wake();
+        }));
+    }
+
     pub(super) fn install_ytdlp(&mut self) {
         if self.tools.job == Some(Job::Installing) {
             return;
@@ -213,10 +240,12 @@ impl App {
     }
 
     fn on_tool(&mut self, event: Event) {
-        if matches!(event, Event::Cookies { .. }) {
-            self.tools.signing = false;
-        } else {
-            self.tools.job = None;
+        match event {
+            Event::Cookies { .. } => self.tools.signing = false,
+            // Cancelled as it answered: let go.
+            Event::Google(_) if self.tools.window.take().is_none() => return,
+            Event::Google(_) => {}
+            _ => self.tools.job = None,
         }
         match event {
             Event::Installed(Ok(path)) => {
@@ -278,6 +307,21 @@ impl App {
                     Err(error) => {
                         log::warn!("yt-dlp -U: {error}");
                         self.tools.said = Some((error, true));
+                    }
+                }
+            }
+            Event::Google(result) => {
+                let Some(dialog) = &mut self.sign_in else {
+                    return;
+                };
+                dialog.busy = false;
+                match result {
+                    Ok(Some(cookie)) => self.actions.push(crate::model::Action::SignIn(cookie)),
+                    // Closed: the other ways are there.
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("Google's sign-in window: {error}");
+                        dialog.error = Some("Couldn't open Google's sign-in page. Try another way below.".into());
                     }
                 }
             }

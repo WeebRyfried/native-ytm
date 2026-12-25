@@ -348,6 +348,8 @@ pub enum Action {
     RefreshStats,
     OpenSignIn,
     SignIn(String),
+    /// On Google's own page, in a window of the app's.
+    SignInWithGoogle,
     /// The sign-in from a browser, through yt-dlp: the one chosen in
     /// Settings, or `browser` for this once; `auto` keeps quiet unless it
     /// works.

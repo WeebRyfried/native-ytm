@@ -108,7 +108,7 @@ impl Images {
     pub fn get(&mut self, url: &str, px: u32) -> Option<TextureHandle> {
         let px = snap(px);
         let key = sized_key(url, px);
-        let source = if url.starts_with("file:") { url.to_owned() } else { key.clone() };
+        let source = if url.starts_with("file:") { url.to_owned() } else { sized_source(url, px) };
         let fallback = fallback_for(url, &source, px);
         self.entry(key, source, px, Make::Texture, fallback)
     }
@@ -121,8 +121,10 @@ impl Images {
             return Some(texture);
         }
         // A large size can take seconds to be made: meanwhile YouTube
-        // Music's own largest, which comes at once.
+        // Music's own largest, which comes at once (where that is another
+        // address, not the same picture fetched twice).
         if px > USUAL
+            && sized_source(url, px) != sized_source(url, USUAL)
             && let Some(texture) = self.get(url, USUAL)
         {
             return Some(texture);
@@ -189,7 +191,7 @@ impl Images {
         let px = snap(px);
         let source = sized_source(url, px);
         let fallback = fallback_for(url, &source, px);
-        if let Some(Entry::Ready { file, .. }) = self.entries.get(&source) {
+        if let Some(Entry::Ready { file, .. }) = self.entries.get(&sized_key(url, px)) {
             return Some(file.clone());
         }
         let key = format!("file:{source}");
@@ -350,10 +352,12 @@ enum Make {
     FileOnly,
 }
 
-/// The key of artwork at a size. A picture on this PC has one file for
-/// every size, so the size goes in its key.
+/// The key of artwork at a size. A picture on this PC, a video's frame and
+/// some playlists' covers (a Recap's) have one address for every size, so
+/// the size goes in the key: by the address alone, one shown first as a
+/// small icon stayed that small, blurry, wherever else it showed.
 fn sized_key(url: &str, px: u32) -> String {
-    if url.starts_with("file:") { format!("{url}#{px}") } else { sized_source(url, px) }
+    if url.starts_with("file:") { format!("{url}#{px}") } else { format!("{}#{px}", sized_source(url, px)) }
 }
 
 /// The address of artwork at about `px`: Google's at that size, and a
@@ -542,6 +546,11 @@ mod video_frame_tests {
         assert_eq!(sized_source(listed, 96), listed);
         // And it is what to fall back on.
         assert_eq!(fallback_for(listed, &sized_source(listed, 512), 512).as_deref(), Some(listed));
+        // A cover with one address is still kept apart at each size.
+        let cover = "https://www.gstatic.com/music/listening_review/YEARLY_REVIEW_2024_544x544.png";
+        assert_eq!(sized_source(cover, 60), sized_source(cover, 544));
+        assert_ne!(sized_key(cover, 60), sized_key(cover, 544));
+        assert_ne!(sized_key(listed, 226), sized_key(listed, 1200));
         // Not a video's: untouched.
         assert_eq!(video_frame("https://lh3.googleusercontent.com/abc=w120-h120"), None);
     }

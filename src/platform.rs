@@ -388,6 +388,36 @@ pub fn set_main_window_icon(draw: fn(usize) -> Vec<u8>) {
 #[cfg(not(windows))]
 pub fn set_main_window_icon(_draw: fn(usize) -> Vec<u8>) {}
 
+/// Whether the default audio output is a Bluetooth one: by what the device
+/// hangs from ("BTHENUM", "BTHHFENUM", "BTHLEDEVICE"...).
+#[cfg(windows)]
+pub fn bluetooth_output() -> bool {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, STGM_READ};
+    // PKEY_Device_EnumeratorName
+    const ENUMERATOR: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 24,
+    };
+    // SAFETY: plain COM calls on a thread with COM initialised (one already
+    // set up another way just says so, which is fine).
+    let name = unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        (|| -> windows::core::Result<String> {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            Ok(device.OpenPropertyStore(STGM_READ)?.GetValue(&ENUMERATOR)?.to_string())
+        })()
+    };
+    name.is_ok_and(|name| name.to_ascii_uppercase().starts_with("BTH"))
+}
+
+#[cfg(not(windows))]
+pub fn bluetooth_output() -> bool {
+    false
+}
+
 /// Windows' folder picker, over the main window. Blocks until it closes,
 /// so call it from a thread of its own.
 #[cfg(windows)]

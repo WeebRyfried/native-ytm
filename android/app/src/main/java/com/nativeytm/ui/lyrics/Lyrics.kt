@@ -82,8 +82,10 @@ import com.nativeytm.core.LyricSource
 import com.nativeytm.core.LyricView
 import com.nativeytm.core.Ruby
 import com.nativeytm.core.Voice
+import com.nativeytm.core.bool
 import com.nativeytm.core.json
 import com.nativeytm.core.text
+import com.nativeytm.player.AudioOut
 import com.nativeytm.ui.IconButton
 import com.nativeytm.ui.Loading
 import com.nativeytm.ui.Menu
@@ -225,6 +227,15 @@ private fun Plain(view: LyricView, width: Int, big: Boolean) {
 
 // ---- With times ------------------------------------------------------------------------
 
+/** How much later the lines come for being heard over Bluetooth: not at all when the bar's song plays on another device. */
+@Composable
+private fun bluetoothDelay(): Double {
+    val delay by AudioOut.bluetoothDelay.collectAsStateWithLifecycle()
+    val settings by Core.settings.collectAsStateWithLifecycle()
+    val player by Core.player.collectAsStateWithLifecycle()
+    return if (settings.bool("lyric_bluetooth", true) && player.device == null) delay else 0.0
+}
+
 @Composable
 private fun Synced(id: String, view: LyricView, offset: Double, width: Int, height: Int, size: Double, big: Boolean) {
     val density = LocalDensity.current
@@ -235,8 +246,9 @@ private fun Synced(id: String, view: LyricView, offset: Double, width: Int, heig
     val stage = remember(id) { Stage() }
     val laid = laidOut(width - (pad * 2).toInt(), id, view, size, big, kana) { id to it.lyrics(view, size, big, kana) }
     LaunchedEffect(stage, laid) { if (laid != null && laid.first == id) stage.show(laid.second) }
-    LaunchedEffect(stage, offset, height, big, density) {
-        stage.later = offset
+    val later = if (offset != 0.0) offset else bluetoothDelay()
+    LaunchedEffect(stage, later, height, big, density) {
+        stage.later = later
         stage.height = height.toFloat()
         stage.anchorAt = if (big) 0.36f else 0.3f
         stage.fade = with(density) { (if (big) 72.dp else 40.dp).toPx() }

@@ -1,6 +1,6 @@
 [package]
 name = "native-ytm"
-version = "0.5.9"
+version = "0.5.10"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -76,7 +76,7 @@ windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Securit
 # The Start menu shortcut that names the app in the media overlay, whether
 # there is internet (the Network List Manager), and the folder picker: COM.
 # The same version and features eframe and the audio output already build.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Networking_NetworkListManager"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Networking_NetworkListManager"] }
 
 # Better Lyrics' lyrics server asks for a Cloudflare check first, as its
 # browser extension does: its check page in Edge's WebView2, in a process of

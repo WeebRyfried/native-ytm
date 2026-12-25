@@ -74,6 +74,11 @@ pub struct Settings {
     pub synced_lyrics: bool,
     /// A line's translation under it, when the lyrics come with one.
     pub lyric_translations: bool,
+    /// Lines come as much later as Bluetooth headphones and speakers play
+    /// them, unless the song's lyrics were moved by hand; and by how much,
+    /// in milliseconds, where that cannot be measured (Windows).
+    pub lyric_bluetooth: bool,
+    pub bluetooth_delay: u32,
     /// The equaliser, its bands in dB, and the preset they came from.
     pub eq: bool,
     pub eq_gains: [f32; 10],
@@ -166,6 +171,8 @@ impl Default for Settings {
             cached_songs: 100,
             synced_lyrics: true,
             lyric_translations: true,
+            lyric_bluetooth: true,
+            bluetooth_delay: 200,
             eq: false,
             eq_gains: [0.0; 10],
             eq_preset: "Flat".into(),

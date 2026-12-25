@@ -391,7 +391,9 @@ fn lay_line(painter: &egui::Painter, text: &str, font: &egui::FontId, width: f32
     let galley = Arc::new(galley);
     let mut placed = Vec::with_capacity(rubies.len());
     for ruby in rubies {
-        let a = galley.pos_from_cursor(egui::text::CCursor::new(ruby.start));
+        // Where a row breaks, a word's start is the next row's, not the
+        // end of the one before.
+        let a = galley.pos_from_cursor(egui::text::CCursor { index: egui::text::CharIndex(ruby.start), prefer_next_row: true });
         let b = galley.pos_from_cursor(egui::text::CCursor::new(ruby.end));
         // A word broken over two rows has its reading over its first part.
         let (left, right) = if (a.min.y - b.min.y).abs() < 1.0 { (a.min.x, b.min.x) } else { (a.min.x, a.min.x + font.size) };
@@ -522,14 +524,13 @@ fn paint_sung(painter: &egui::Painter, at: Pos2, galley: &Arc<Galley>, upto: f32
         painter.galley_with_override_text_color(at, galley.clone(), bright);
         return;
     }
-    let a = galley.pos_from_cursor(egui::text::CCursor::new(whole));
-    let edge_row = galley.rows.iter().position(|r| a.center().y >= r.rect().min.y - 0.5 && a.center().y <= r.rect().max.y + 0.5).unwrap_or(0);
-    let b = galley.pos_from_cursor(egui::text::CCursor::new(whole + 1));
-    let next_x = if (a.min.y - b.min.y).abs() < 1.0 { b.min.x } else { galley.rows[edge_row].rect().max.x };
+    let (edge_row, edge) = edge_of(galley, upto);
     // In whole pixels: between, a frame (the pointer moving) is the same
     // picture as the last, and need not be painted.
     let ppp = painter.ctx().pixels_per_point();
-    let edge = ((a.min.x + (next_x - a.min.x) * upto.fract()) * ppp).round() / ppp;
+    let edge = (edge * ppp).round() / ppp;
+    // The soft edge past the row's end goes on at the start of the next.
+    let over = edge + SOFT - galley.rows[edge_row].rect().max.x;
     let mut swept = (**galley).clone();
     let (mut vertices, mut indices) = (0, 0);
     for (i, placed) in swept.rows.iter_mut().enumerate() {
@@ -537,6 +538,10 @@ fn paint_sung(painter: &egui::Painter, at: Pos2, galley: &Arc<Galley>, upto: f32
         let visuals = &mut Arc::make_mut(&mut placed.row).visuals;
         match i.cmp(&edge_row) {
             std::cmp::Ordering::Less => colour_glyphs(visuals, bright),
+            std::cmp::Ordering::Greater if i == edge_row + 1 && over > 0.0 => {
+                let left = galley.rows[i].rect().min.x - x;
+                cut_at_edge(visuals, left - SOFT + over.min(SOFT), dim, bright);
+            }
             std::cmp::Ordering::Greater => colour_glyphs(visuals, dim),
             std::cmp::Ordering::Equal => cut_at_edge(visuals, edge - x, dim, bright),
         }
@@ -546,6 +551,21 @@ fn paint_sung(painter: &egui::Painter, at: Pos2, galley: &Arc<Galley>, upto: f32
     swept.num_vertices = vertices;
     swept.num_indices = indices;
     painter.add(egui::epaint::TextShape::new(at, Arc::new(swept), dim));
+}
+
+/// Where the singing is in a laid text at `upto` (a character index, see
+/// [`sung`]): its row, and how far across.
+fn edge_of(galley: &Galley, upto: f32) -> (usize, f32) {
+    let whole = upto.floor() as usize;
+    // Where a row breaks, the character is the next row's first: taken for
+    // the end of the one before, the edge would wait there while it is sung.
+    let a = galley.pos_from_cursor(egui::text::CCursor { index: egui::text::CharIndex(whole), prefer_next_row: true });
+    let row = galley.rows.iter().position(|r| a.center().y >= r.rect().min.y - 0.5 && a.center().y <= r.rect().max.y + 0.5).unwrap_or(0);
+    let b = galley.pos_from_cursor(egui::text::CCursor::new(whole + 1));
+    let next_x = if (a.min.y - b.min.y).abs() < 1.0 { b.min.x } else { galley.rows[row].rect().max.x };
+    let edge = a.min.x + (next_x - a.min.x) * upto.fract();
+    // The first character's soft edge comes in with it, not all at once.
+    (row, if whole == 0 { edge - SOFT * (1.0 - upto) } else { edge })
 }
 
 /// A row's glyphs all in `colour`.
@@ -721,8 +741,9 @@ fn synced(app: &mut App, ui: &mut Ui, video_id: &str, lyrics: &Lyrics, all: &[&L
     let lines = &timeline.lines;
 
     // Lyrics a little early or late for this recording: moved, per song.
+    // Otherwise as late as Bluetooth headphones play them.
     let offset = app.personal.lyric_offset(video_id);
-    let heard = app.bar_position() - offset;
+    let heard = app.bar_position() - if offset == 0.0 { app.bluetooth_delay() } else { offset };
     let position = heard + LEAD;
     let playing = app.bar_playing();
     // The lines being sung: one, or more when singers overlap.
@@ -1329,6 +1350,32 @@ mod tests {
         assert_eq!(mesh.vertices[1].uv.x, 105.0);
         assert_eq!((mesh.vertices[9].color, mesh.vertices[13].color), (dim, dim));
         assert!(mesh.indices.chunks(6).enumerate().all(|(q, i)| i == [0, 1, 2, 2, 1, 3].map(|k| k + 4 * q as u32)));
+    }
+
+    #[test]
+    fn the_sweep_goes_straight_on_into_the_next_row() {
+        let ctx = egui::Context::default();
+        let mut seen = 0;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let text = "one two three four five six";
+            let galley = ui.painter().layout(text.into(), egui::FontId::proportional(32.0), Color32::WHITE, 170.0);
+            seen = galley.rows.len();
+            // Every character moves the edge on: across its row, or to the
+            // start of the next.
+            let mut at = 0;
+            for (i, row) in galley.rows.iter().enumerate() {
+                let chars = row.char_count_excluding_newline().0;
+                let (start, x) = edge_of(&galley, at as f32 + 0.01);
+                assert_eq!(start, i, "the first character of row {i}");
+                assert!(x < row.rect().min.x + 1.0);
+                let (mid, half) = edge_of(&galley, at as f32 + 0.5);
+                assert_eq!(mid, i);
+                assert!(half > x, "it moves within row {i}'s first character");
+                at += chars;
+            }
+            assert_eq!(at, text.chars().count());
+        });
+        assert!(seen > 1, "more than one row");
     }
 
     #[test]

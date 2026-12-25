@@ -18,6 +18,11 @@ fn main() {
         native_ytm::lyrics_check::child(args.get(i + 1).map(String::as_str));
         return;
     }
+    // Google's sign-in window's own process (src/google_sign_in.rs).
+    if args.iter().any(|a| a == native_ytm::google_sign_in::FLAG) {
+        native_ytm::google_sign_in::child();
+        return;
+    }
     let updated_from = args
         .iter()
         .position(|a| a == "--updated-from")

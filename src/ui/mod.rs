@@ -81,6 +81,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // fades out the same way. Fully open, the window beneath is not drawn.
     let rest = ui.available_rect_before_wrap();
     let bar = if fullscreen { floating_presence(app, &ctx, rest) } else { 1.0 };
+    // In a window the bar stays; the arrow and the tabs' names rest all the same.
+    let resting = if fullscreen || open == 0.0 { bar } else { presence(app, &ctx, "full-view-shown", false) };
     if open < 1.0 {
         windowed(app, ui);
     }
@@ -100,7 +102,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // In full screen the content keeps clear of the bar's
                 // place, so nothing moves as it comes and goes.
                 let foot = if fullscreen { theme::PLAYER_HEIGHT } else { 0.0 };
-                now_playing::show(app, &mut ui, rest, (1.0 - eased) * 28.0, foot, bar);
+                now_playing::show(app, &mut ui, rest, (1.0 - eased) * 28.0, foot, bar, resting);
             });
     }
     if fullscreen && bar > 0.0 {
@@ -156,24 +158,30 @@ fn under_title_bar(app: &mut App, ui: &mut egui::Ui, open: f32) {
 /// it while the mouse moves or rests on it (or a menu is open), none a
 /// moment after it stops.
 fn floating_presence(app: &mut App, ctx: &egui::Context, screen: Rect) -> f32 {
+    let over = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| p.y >= screen.bottom() - theme::PLAYER_HEIGHT - 12.0);
+    presence(app, ctx, "floating-bar-shown", over)
+}
+
+/// How much shows of what goes away while the mouse rests, from 0 to 1:
+/// `held`, it stays, as it does while a menu is open.
+fn presence(app: &mut App, ctx: &egui::Context, id: &str, held: bool) -> f32 {
     const REST: f64 = 2.5;
-    let (now, moved, pointer) = ctx.input(|i| {
+    let (now, moved) = ctx.input(|i| {
         let moved = i.pointer.delta() != egui::Vec2::ZERO
             || i.pointer.any_down()
             || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::MouseWheel { .. }));
-        (i.time, moved, i.pointer.latest_pos())
+        (i.time, moved)
     });
     if moved {
         app.active_at = now;
     }
-    let over = pointer.is_some_and(|p| p.y >= screen.bottom() - theme::PLAYER_HEIGHT - 12.0);
-    let held = over || egui::Popup::is_any_open(ctx) || ctx.dragged_id().is_some();
+    let held = held || egui::Popup::is_any_open(ctx) || ctx.dragged_id().is_some();
     let idle = now - app.active_at;
     let wanted = held || idle < REST;
     if wanted && !held {
         theme::repaint_in(ctx, std::time::Duration::from_secs_f64((REST - idle).max(0.0) + 0.02));
     }
-    ctx.animate_bool_with_time(egui::Id::new("floating-bar-shown"), wanted, if wanted { 0.18 } else { 0.45 })
+    ctx.animate_bool_with_time(egui::Id::new(id), wanted, if wanted { 0.18 } else { 0.45 })
 }
 
 /// The player bar over the foot of the full screen, sliding up into view

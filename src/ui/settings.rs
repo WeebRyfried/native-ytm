@@ -185,6 +185,27 @@ fn quality(app: &mut App, ui: &mut Ui, draft: &mut Settings) {
             ui.add_space(16.0);
         }
         divider(ui);
+        toggle_row(
+            ui,
+            "Match lyrics to Bluetooth delay",
+            "Off for a song whose lyrics you moved by hand.",
+            &mut draft.lyric_bluetooth,
+        );
+        // Windows does not say how late the headphones are.
+        if draft.lyric_bluetooth && app.player.on_bluetooth() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Delay").color(theme::text_dim()));
+                ui.spacing_mut().slider_width = (ui.available_width() - 150.0).clamp(160.0, 420.0);
+                ui.add(
+                    egui::Slider::new(&mut draft.bluetooth_delay, 0..=600)
+                        .step_by(10.0)
+                        .suffix(" ms")
+                        .trailing_fill(true),
+                );
+            });
+            ui.add_space(14.0);
+        }
+        divider(ui);
         toggle_row(ui, "Equalizer", "", &mut draft.eq);
         if draft.eq {
             equalizer(ui, draft);

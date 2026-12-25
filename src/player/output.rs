@@ -189,6 +189,8 @@ pub struct Report {
     /// Stopped at once, the device would keep the last tenth of a second it
     /// was given and play it when it starts again, into the next song.
     pub hold: AtomicBool,
+    /// The output is a Bluetooth device: heard later than the position says.
+    pub bluetooth: AtomicBool,
 }
 
 pub struct Renderer {
