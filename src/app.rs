@@ -190,6 +190,17 @@ pub struct StatsView {
     pub stale: HashMap<crate::stats::Period, (i64, Option<String>)>,
 }
 
+/// The ways to sign in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SignInWay {
+    /// On Google's own page, in a window of the app's.
+    Google,
+    /// Taken from a browser.
+    Browser,
+    /// A cookie pasted by hand.
+    Paste,
+}
+
 pub struct SignInDialog {
     pub text: String,
     pub error: Option<String>,
@@ -198,13 +209,12 @@ pub struct SignInDialog {
     pub silent: bool,
     /// The browser the sign-in came from.
     pub from: Option<String>,
-    /// Pasting a cookie by hand rather than taking it from a browser.
-    pub paste: bool,
+    pub way: SignInWay,
 }
 
 impl SignInDialog {
     pub fn new() -> Self {
-        Self { text: String::new(), error: None, busy: false, silent: false, from: None, paste: false }
+        Self { text: String::new(), error: None, busy: false, silent: false, from: None, way: if cfg!(windows) { SignInWay::Google } else { SignInWay::Browser } }
     }
 
     pub fn silent() -> Self {
@@ -1062,6 +1072,18 @@ impl App {
             self.player.position().as_secs_f64()
         } else {
             self.start_at
+        }
+    }
+
+    /// How much later than the position says Bluetooth headphones play what
+    /// the bar shows, in seconds: none for another output, or when what it
+    /// shows plays on another device. Windows does not tell Bluetooth's
+    /// share of the delay, so it is the one in the settings.
+    pub fn bluetooth_delay(&self) -> f64 {
+        if self.settings.lyric_bluetooth && self.remote().is_none() && self.player.on_bluetooth() {
+            f64::from(self.settings.bluetooth_delay.min(1000)) / 1000.0
+        } else {
+            0.0
         }
     }
 
@@ -4050,7 +4072,11 @@ impl App {
             }
             Action::OpenSignIn => {
                 self.sign_in = Some(SignInDialog::new());
+                if cfg!(windows) {
+                    self.sign_in_with_google();
+                }
             }
+            Action::SignInWithGoogle => self.sign_in_with_google(),
             Action::SignInFromBrowser { browser, auto } => {
                 if !auto {
                     self.tools.paused = false;

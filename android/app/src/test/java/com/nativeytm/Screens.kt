@@ -161,6 +161,14 @@ class Screens {
                         repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, by / 10)) }
                     }
                 }
+                // The same, moved across.
+                step.startsWith("pull ") -> {
+                    val (x, y, by) = step.drop(5).split(" ").map(String::toFloat)
+                    rule.onRoot().performTouchInput {
+                        down(androidx.compose.ui.geometry.Offset(width * x, height * y))
+                        repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(by / 10, 0f)) }
+                    }
+                }
                 // The finger lifted.
                 step == "up" -> rule.onRoot().performTouchInput { up() }
                 // Anything else is a message for the engine, as it is.

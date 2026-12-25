@@ -377,6 +377,11 @@ impl Player {
         *self.shared.blend.lock()
     }
 
+    /// Whether it plays to a Bluetooth device.
+    pub fn on_bluetooth(&self) -> bool {
+        self.report.bluetooth.load(Ordering::Relaxed)
+    }
+
     /// Where the heard track is.
     pub fn position(&self) -> Duration {
         if let Some(to) = *self.shared.seek_to.lock() {
@@ -628,6 +633,7 @@ impl Engine {
                     output.channels()
                 );
                 self.configured = self.report.configured.load(Ordering::SeqCst);
+                self.report.bluetooth.store(crate::platform::bluetooth_output(), Ordering::Relaxed);
                 self.report.hold.store(!self.playing, Ordering::SeqCst);
                 if !self.playing {
                     output.pause();
@@ -1483,6 +1489,7 @@ impl Engine {
         match output.maintain() {
             Maintained::Reopened { sample_rate, .. } => {
                 log::info!("audio output reopened at {sample_rate} Hz");
+                self.report.bluetooth.store(crate::platform::bluetooth_output(), Ordering::Relaxed);
             }
             Maintained::Failed(error) => log::warn!("audio output failed: {error}"),
             _ => {}

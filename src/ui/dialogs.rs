@@ -4,7 +4,7 @@
 use egui::{Align, Color32, CornerRadius, CursorIcon, Id, Layout, Margin, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::api::model::Target;
-use crate::app::App;
+use crate::app::{App, SignInWay};
 use crate::model::Action;
 use crate::theme::{self, Icon};
 use crate::ui::widgets;
@@ -209,22 +209,27 @@ fn sign_in(app: &mut App, ctx: &egui::Context) {
     let ytdlp = app.backend.ytdlp_found().is_some();
     let installing = app.tools.job == Some(crate::app::Job::Installing);
     let browsers = crate::ytdlp::installed_browsers();
+    let way = app.sign_in.as_ref().map_or(SignInWay::Google, |d| d.way);
+    let mut google = false;
+    let mut leave = false;
     let response = egui::Modal::new(Id::new("sign-in"))
         .frame(frame())
         .backdrop_color(theme::SCRIM)
         .show(ctx, |ui| {
             ui.set_width(480.0);
             ui.label(RichText::new("Sign in to YouTube Music").font(theme::bold(22.0)));
-            ui.add_space(8.0);
-            ui.label(RichText::new("Sign in at music.youtube.com in your browser, then bring that sign-in here.").color(theme::text_dim()));
-            ui.add_space(4.0);
-            let open = ui.add(egui::Label::new(RichText::new("Open music.youtube.com").color(theme::accent_text()).font(theme::regular(13.5))).sense(Sense::click()));
-            if open.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                crate::platform::open_url("https://music.youtube.com");
+            if way != SignInWay::Google {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Sign in at music.youtube.com in your browser, then bring that sign-in here.").color(theme::text_dim()));
+                ui.add_space(4.0);
+                let open = ui.add(egui::Label::new(RichText::new("Open music.youtube.com").color(theme::accent_text()).font(theme::regular(13.5))).sense(Sense::click()));
+                if open.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    crate::platform::open_url("https://music.youtube.com");
+                }
             }
             ui.add_space(16.0);
             let dialog = app.sign_in.as_mut().expect("shown");
-            if !dialog.paste {
+            if way == SignInWay::Browser {
                 // Which browser: each tried in turn, or one.
                 let mut chosen = app.settings.sign_in_browser.clone();
                 ui.horizontal_wrapped(|ui| {
@@ -249,7 +254,7 @@ fn sign_in(app: &mut App, ctx: &egui::Context) {
                         .color(theme::text_faint())
                         .font(theme::regular(12.5)),
                 );
-            } else {
+            } else if way == SignInWay::Paste {
                 ui.add(
                     egui::Label::new(
                         RichText::new("In the browser's developer tools (F12, Network), copy the cookie header of a music.youtube.com request and paste it here.")
@@ -275,17 +280,30 @@ fn sign_in(app: &mut App, ctx: &egui::Context) {
             }
             ui.add_space(18.0);
             ui.horizontal(|ui| {
-                let toggle = if dialog.paste { "Get it from a browser instead" } else { "Paste a cookie instead" };
-                let link = ui.add(egui::Label::new(RichText::new(toggle).color(theme::text_dim()).font(theme::regular(13.0))).sense(Sense::click()));
-                if link.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    dialog.paste = !dialog.paste;
-                    dialog.error = None;
+                // The other ways.
+                ui.spacing_mut().item_spacing.x = 14.0;
+                for (other, name) in [(SignInWay::Google, "Google"), (SignInWay::Browser, "From a browser"), (SignInWay::Paste, "Paste a cookie")] {
+                    if other == way || (other == SignInWay::Google && !cfg!(windows)) {
+                        continue;
+                    }
+                    let link = ui.add(egui::Label::new(RichText::new(name).color(theme::text_dim()).font(theme::regular(13.0))).sense(Sense::click()));
+                    if link.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        if way == SignInWay::Google && dialog.busy {
+                            leave = true;
+                        }
+                        dialog.way = other;
+                        dialog.error = None;
+                    }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if dialog.busy || installing {
                         widgets::spinner_of(ui, 20.0, theme::text());
-                    } else if dialog.paste {
+                    } else if way == SignInWay::Google {
+                        if widgets::pill(ui, None, "Sign in with Google", true).clicked() {
+                            google = true;
+                        }
+                    } else if way == SignInWay::Paste {
                         if widgets::pill(ui, None, "Sign in", true).clicked() {
                             submit = Some(dialog.text.clone());
                         }
@@ -305,6 +323,16 @@ fn sign_in(app: &mut App, ctx: &egui::Context) {
     if response.should_close() && !app.sign_in.as_ref().is_some_and(|d| d.busy) {
         close = true;
     }
+    if google {
+        app.actions.push(Action::SignInWithGoogle);
+    }
+    if leave {
+        // Another way picked: Google's window goes, or the account it gave.
+        forget_sign_in(app);
+        if let Some(dialog) = &mut app.sign_in {
+            dialog.busy = false;
+        }
+    }
     if let Some(text) = submit {
         app.actions.push(Action::SignIn(text));
     }
@@ -316,14 +344,18 @@ fn sign_in(app: &mut App, ctx: &egui::Context) {
     }
     if close {
         if app.sign_in.as_ref().is_some_and(|d| d.busy) {
-            // Cancelled mid-check: forget the cookie being checked, and the
-            // browser's answer should it still come.
-            app.backend.send(crate::backend::Request::SetAuth(None));
-            app.signed_in = false;
-            app.tools.cancel_sign_in();
+            forget_sign_in(app);
         }
         app.sign_in = None;
     }
+}
+
+/// Cancelled midway: forgets the cookie being checked, and the browser's
+/// answer should it still come; Google's window closes.
+fn forget_sign_in(app: &mut App) {
+    app.backend.send(crate::backend::Request::SetAuth(None));
+    app.signed_in = false;
+    app.tools.cancel_sign_in();
 }
 
 /// On the first start: whether to sign in from the browser by itself.

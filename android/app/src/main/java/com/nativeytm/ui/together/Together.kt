@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -263,16 +264,25 @@ private fun Chat(session: Session, modifier: Modifier) {
     val newest = session.chat.lastOrNull()?.id
     LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
     LazyColumn(modifier.fillMaxWidth(), list, reverseLayout = true, verticalArrangement = Arrangement.Top) {
-        items(session.chat.asReversed(), key = { it.id }) { Said(it, session.you) }
+        val lines = session.chat.asReversed()
+        itemsIndexed(lines, key = { _, line -> line.id }) { i, line -> Said(line, lines.getOrNull(i + 1)?.let(line::follows) == true, session.you) }
     }
 }
 
+/** Whether it goes under the same name as [above]: the same person's, within a few minutes (src/together/mod.rs). */
+private fun ChatLine.follows(above: ChatLine) = from != null && from.id == above.from?.id && ts - above.ts < 7 * 60_000
+
+/** A message; [under], it goes under the name of the one above. */
 @Composable
-private fun Said(line: ChatLine, you: String?) {
+private fun Said(line: ChatLine, under: Boolean, you: String?) {
     val from = line.from
     if (from == null) {
         // A note: someone came or went.
         Text(line.text, Modifier.fillMaxWidth().padding(vertical = 5.dp), style = regular(12.0), color = look.textFaint, textAlign = TextAlign.Center)
+        return
+    }
+    if (under) {
+        SelectionContainer(Modifier.padding(start = 32.dp, bottom = 3.dp)) { Text(line.text, style = regular(13.5), color = look.textDim) }
         return
     }
     Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 3.dp), Arrangement.spacedBy(8.dp)) {

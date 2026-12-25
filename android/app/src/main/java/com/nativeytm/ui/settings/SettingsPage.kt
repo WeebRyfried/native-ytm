@@ -184,6 +184,8 @@ private fun Lyrics(settings: Settings) = SettingsCard("Lyrics") {
             }
         }
     }
+    Divider()
+    Toggle(settings, "lyric_bluetooth", "Match lyrics to Bluetooth delay")
 }
 
 /** The folders of the person's own music. */

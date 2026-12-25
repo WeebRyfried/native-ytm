@@ -13,8 +13,9 @@ use crate::ui::{lyrics, side_panel, widgets};
 /// `rise`: how far below its place the content still is, opening; `foot`:
 /// room kept free at the bottom (the floating bar's, in full screen);
 /// `chrome`: how much the buttons along the top show (in full screen they
-/// go with the bar while the mouse rests).
-pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome: f32) {
+/// go with the bar while the mouse rests); `resting`: how much the arrow
+/// and the tabs' names show (they go while it rests in a window too).
+pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome: f32, resting: f32) {
     // Connected to another device: what plays there, its artwork alone.
     let remote = app.remote().map(|d| (d.name.clone(), d.kind, app.remote_live()));
     let track = app.bar_track().cloned();
@@ -151,13 +152,13 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
 
     // The arrow: in the gap beside the artwork, pointing at the tabs to put
     // them away; with them away, at the right edge, to bring them back.
-    {
+    if resting > 0.0 {
         let shown_x = (art.right() + right.left()) / 2.0;
         let away_x = content.right() - 4.0;
         let x = shown_x + (away_x - shown_x) * away;
         let spot = Rect::from_center_size(pos2(x, art.center().y), vec2(32.0, 32.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(spot).layout(Layout::left_to_right(Align::Center)));
-        child.multiply_opacity(chrome.max(0.35));
+        child.multiply_opacity(resting);
         let (icon, tip) = if app.settings.full_art_only { (Icon::ChevronLeft, "Show the tabs") } else { (Icon::ChevronRight, "Hide the tabs") };
         if widgets::icon_button(&mut child, icon, 18.0, theme::text_dim(), tip).clicked() {
             app.actions.push(Action::ToggleFullArtOnly);
@@ -174,7 +175,12 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect, rise: f32, foot: f32, chrome
     // egui fades a list's edges into the panel colour, which is not what
     // shows here: the backdrop is.
     side.spacing_mut().scroll.fade.strength = 0.0;
-    let (picked, _) = widgets::tab_header(&mut side, app.full_tab, false, app.together.session.is_some());
+    // Its place is kept, so nothing moves as the names come and go.
+    let header = Rect::from_min_size(right.min, vec2(right.width(), 40.0));
+    let mut names = side.new_child(UiBuilder::new().max_rect(header).layout(Layout::top_down(Align::Min)));
+    names.multiply_opacity(resting);
+    let (picked, _) = widgets::tab_header(&mut names, app.full_tab, false, app.together.session.is_some());
+    side.allocate_space(header.size());
     if let Some(tab) = picked {
         app.actions.push(Action::ShowSidePanel(tab));
     }

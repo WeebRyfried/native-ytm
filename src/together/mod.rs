@@ -43,6 +43,18 @@ pub struct Line {
     pub ts: i64,
 }
 
+impl Line {
+    /// Whether it goes under the same name as `before`, the line above it:
+    /// the same person's, within a few minutes.
+    pub fn follows(&self, before: &Line) -> bool {
+        const TOGETHER_MS: i64 = 7 * 60 * 1000;
+        match (&self.from, &before.from) {
+            (Some((id, ..)), Some((above, ..))) => id == above && self.ts - before.ts < TOGETHER_MS,
+            _ => false,
+        }
+    }
+}
+
 /// Who the app says it is, from Discord when it is running.
 #[derive(Debug, Clone, Default)]
 pub struct Identity {
@@ -418,6 +430,17 @@ pub fn report_status(session: &Session, status: Status, last: &mut Option<Status
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_persons_messages_go_under_one_name() {
+        let line = |from: Option<&str>, ts: i64| Line { id: String::new(), from: from.map(|id| (id.into(), "Name".into(), None)), text: "hi".into(), ts };
+        let first = line(Some("a"), 0);
+        assert!(line(Some("a"), 60_000).follows(&first));
+        assert!(!line(Some("b"), 60_000).follows(&first), "someone else's, of the same name");
+        assert!(!line(Some("a"), 8 * 60_000).follows(&first), "a while later");
+        // A note between starts afresh.
+        assert!(!line(None, 1).follows(&first) && !line(Some("a"), 2).follows(&line(None, 1)));
+    }
 
     #[test]
     fn socket_urls() {

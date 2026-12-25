@@ -76,13 +76,10 @@ fn run(profile: Option<std::path::PathBuf>) -> Result<String> {
     use std::cell::RefCell;
     use std::time::Instant;
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW,
-        LoadIconW, MSG, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
-        TranslateMessage, WM_APP, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU,
-    };
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, KillTimer, MSG, SetTimer, TranslateMessage, WM_APP, WM_TIMER};
+
+    use crate::web_window::{self, Window};
 
     /// What the page said: a token, a failure, or that its token ran out
     /// and the widget should start again.
@@ -93,71 +90,14 @@ fn run(profile: Option<std::path::PathBuf>) -> Result<String> {
     }
     thread_local! {
         static SAID: RefCell<Vec<Said>> = const { RefCell::new(Vec::new()) };
-        static CLOSED: RefCell<bool> = const { RefCell::new(false) };
     }
     /// A message to the loop that the page said something.
     const WM_SAID: u32 = WM_APP + 1;
 
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if msg == WM_DESTROY {
-            // Closed by the person: no click coming.
-            CLOSED.with(|c| *c.borrow_mut() = true);
-            unsafe { PostQuitMessage(0) };
-            return 0;
-        }
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    }
-
-    struct Window(HWND);
-    impl raw_window_handle::HasWindowHandle for Window {
-        fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-            let hwnd = std::num::NonZeroIsize::new(self.0 as isize).ok_or(raw_window_handle::HandleError::Unavailable)?;
-            let handle = raw_window_handle::Win32WindowHandle::new(hwnd);
-            // SAFETY: the window outlives the web view, which is dropped first.
-            Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
-        }
-    }
-
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let class = wide("NativeYtmLyricsCheck");
-    let title = wide("Native YTM: a check for lyrics");
-    let hwnd = unsafe {
-        let instance = GetModuleHandleW(std::ptr::null());
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: instance,
-            lpszClassName: class.as_ptr(),
-            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-            // The app's icon, the executable's first.
-            hIcon: LoadIconW(instance, 1 as _),
-            ..std::mem::zeroed()
-        };
-        RegisterClassW(&wc);
-        let (w, h) = (420, 520);
-        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let (x, y) = if sw > 0 && sh > 0 { ((sw - w) / 2, (sh - h) / 2) } else { (CW_USEDEFAULT, CW_USEDEFAULT) };
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-            x,
-            y,
-            w,
-            h,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            instance,
-            std::ptr::null(),
-        )
-    };
-    if hwnd.is_null() {
-        bail!("no window for the check");
-    }
-    crate::platform::style_title_bar(hwnd as isize, crate::theme::sidebar());
+    let window = Window::open("NativeYtmLyricsCheck", "Native YTM: a check for lyrics", (420, 520), false)?;
+    let hwnd = window.0;
 
     let mut context = wry::WebContext::new(profile);
-    let window = Window(hwnd);
     let target = hwnd as usize;
     let webview = wry::WebViewBuilder::new_with_web_context(&mut context)
         .with_url(PAGE)
@@ -204,10 +144,7 @@ fn run(profile: Option<std::path::PathBuf>) -> Result<String> {
             // Not passed unseen: up it comes, for a click.
             if shown.is_none() && started.elapsed() >= SHOW_AFTER {
                 shown = Some(Instant::now());
-                unsafe {
-                    ShowWindow(hwnd, SW_SHOW);
-                    SetForegroundWindow(hwnd);
-                }
+                window.show();
             }
             if shown.is_some_and(|at| at.elapsed() >= GIVE_UP_AFTER) {
                 result = Some(Err(anyhow::anyhow!("nobody answered it")));
@@ -218,7 +155,7 @@ fn run(profile: Option<std::path::PathBuf>) -> Result<String> {
     drop(webview);
     match result {
         Some(result) => result,
-        None if CLOSED.with(|c| *c.borrow()) => bail!("its window was closed"),
+        None if web_window::closed() => bail!("its window was closed"),
         None => bail!("it ended early"),
     }
 }

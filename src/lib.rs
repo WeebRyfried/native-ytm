@@ -9,6 +9,7 @@ pub mod cache;
 pub mod changelog;
 pub mod devices;
 pub mod discord;
+pub mod google_sign_in;
 pub mod images;
 pub mod kept_pages;
 pub mod lastfm;
@@ -32,4 +33,6 @@ pub mod ui;
 pub mod update;
 pub mod visualiser;
 pub mod watch;
+#[cfg(windows)]
+mod web_window;
 pub mod ytdlp;

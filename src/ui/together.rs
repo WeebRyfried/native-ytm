@@ -188,8 +188,9 @@ fn session(app: &mut App, ui: &mut Ui) {
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            for line in &chat {
-                chat_line(app, ui, line, you.as_deref());
+            for (i, line) in chat.iter().enumerate() {
+                let under = i > 0 && line.follows(&chat[i - 1]);
+                chat_line(app, ui, line, under, you.as_deref());
             }
         });
     ui.add_space(8.0);
@@ -250,7 +251,8 @@ fn person(app: &mut App, ui: &mut Ui, peer: &Peer, is_you: bool, hosting: bool) 
 }
 
 
-fn chat_line(app: &mut App, ui: &mut Ui, line: &Line, you: Option<&str>) {
+/// `under`: it goes under the name of the message above.
+fn chat_line(app: &mut App, ui: &mut Ui, line: &Line, under: bool, you: Option<&str>) {
     let Some((id, name, avatar_url)) = &line.from else {
         // A note: someone came or went.
         ui.add_space(2.0);
@@ -260,18 +262,24 @@ fn chat_line(app: &mut App, ui: &mut Ui, line: &Line, you: Option<&str>) {
         ui.add_space(2.0);
         return;
     };
-    ui.add_space(4.0);
+    if !under {
+        ui.add_space(4.0);
+    }
     ui.horizontal_top(|ui| {
-        let (pic, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-        avatar(app, ui, pic, name, avatar_url.as_deref());
+        let (pic, _) = ui.allocate_exact_size(vec2(24.0, if under { 0.0 } else { 24.0 }), Sense::hover());
+        if !under {
+            avatar(app, ui, pic, name, avatar_url.as_deref());
+        }
         ui.add_space(6.0);
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let who = if you == Some(id.as_str()) { "You" } else { name.as_str() };
-                ui.label(RichText::new(who).font(theme::semibold(13.0)).color(theme::text()));
-                ui.label(RichText::new(clock(line.ts)).font(theme::regular(11.0)).color(theme::text_faint()));
-            });
+            if !under {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let who = if you == Some(id.as_str()) { "You" } else { name.as_str() };
+                    ui.label(RichText::new(who).font(theme::semibold(13.0)).color(theme::text()));
+                    ui.label(RichText::new(clock(line.ts)).font(theme::regular(11.0)).color(theme::text_faint()));
+                });
+            }
             ui.add(egui::Label::new(RichText::new(&line.text).font(theme::regular(13.5)).color(theme::text_dim())).wrap().selectable(true));
         });
     });

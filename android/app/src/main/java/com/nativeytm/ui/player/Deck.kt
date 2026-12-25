@@ -122,8 +122,6 @@ internal class Deck {
     private var behindUrl by mutableStateOf<String?>(null)
     private var peek by mutableFloatStateOf(0f)
 
-    /** The card behind is wanted soon: its artwork is fetched ahead. */
-    private var warm by mutableStateOf(false)
     private var swap by mutableStateOf<Swap?>(null)
 
     /** How far a finger has pulled the front card, in pixels, and whether it still holds it or has asked for the song that way. */
@@ -171,8 +169,9 @@ internal class Deck {
             val blend = player.blend
             val clock = if (blend != null && !back && blend.token == player.token && blend.overlap >= 0.5) Clock.Music(blend.from, blend.overlap) else Clock.Wall(now)
             val peeked = if (behind == uid) maxOf(peek, uncovered()) else 0f
-            // The same artwork (the next song of one album): nothing to turn.
-            if (frontUrl != url) {
+            // The same artwork (the next song of one album): nothing to turn,
+            // but for a finger's pull.
+            if (frontUrl != url || pull != 0f) {
                 swap = Swap(frontUrl, !back, peeked, pull, clock)
                 pull = 0f
             }
@@ -205,7 +204,6 @@ internal class Deck {
         // The card behind comes out once the next song is a few seconds
         // off: where the crossfade has it come in, or else at the end.
         var out = false
-        warm = false
         val coming = player.coming
         if (coming != null) {
             if (behind != coming.uid) {
@@ -217,7 +215,6 @@ internal class Deck {
             if (comesIn != null) {
                 val left = comesIn - Core.position()
                 out = left <= PEEK_LEAD && swap == null && behindUrl != frontUrl
-                warm = left <= PEEK_LEAD + 20
             }
         } else if (peek == 0f) {
             // Nothing after this: the card behind goes back in, and away.
@@ -320,7 +317,9 @@ internal class Deck {
         val front = Card.Front to frontUrl
         if (swap != null) return (Card.Leaving to swap.leaving).let { if (swap.forward) listOf(front, it) else listOf(it, front) }
         return buildList {
-            if (behindUrl != frontUrl && behindUrl != null && (warm || peek > 0f || pull < 0f)) add(Card.Behind to behindUrl)
+            // There from the start, unseen, so a finger uncovers the next
+            // song's artwork and not the wait for it.
+            if (behindUrl != null && (behindUrl != frontUrl || pull < 0f)) add(Card.Behind to behindUrl)
             if (lastUrl != null) add(Card.Last to lastUrl)
             add(front)
         }
@@ -344,8 +343,11 @@ internal fun DeckView(deck: Deck, modifier: Modifier = Modifier) = BoxWithConstr
     val side = maxWidth
     val shape = RoundedCornerShape(12.dp)
     val shadow = Shadow(radius = 40.dp, color = black(150), offset = DpOffset(0.dp, 18.dp))
-    // Each card keeps its picture as it changes places.
-    for ((card, url) in deck.cards()) key(url) {
+    // Each card keeps its picture as it changes places (two of one album
+    // told apart by how many are above).
+    val cards = deck.cards()
+    for ((i, at) in cards.withIndex()) key(at.second, cards.drop(i + 1).count { it.second == at.second }) {
+        val (card, url) = at
         Box(
             Modifier.fillMaxSize().graphicsLayer {
                 val spot = deck.spot(card)

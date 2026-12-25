@@ -110,12 +110,13 @@ fun NowPlaying(wide: Boolean) {
     val settings by Core.settings.collectAsStateWithLifecycle()
     val deck = rememberDeck(player)
     val seek = rememberSeek(player)
+    val resting = rememberResting(player.fullView)
     val scope = rememberCoroutineScope()
     val drop = remember { Animatable(0f) }
     // Opened again while it was still going down.
     LaunchedEffect(player.fullView) { if (player.fullView) drop.animateTo(0f, tween(200)) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(resting.watched)) {
         // A phone on its side is wide too, but has no room for the desktop's
         // shape.
         val desktop = wide && maxHeight >= 560.dp
@@ -159,9 +160,9 @@ fun NowPlaying(wide: Boolean) {
                         CloseButton(Modifier.padding(4.dp))
                         Text(player.device?.let { "Nothing is playing on $it" } ?: "Nothing is playing", Modifier.align(Alignment.Center), style = semibold(20.0), color = look.textDim)
                     }
-                    desktop -> DesktopWithBar(deck, player, track, open)
-                    upright -> Upright(deck, player, track, seek, open, inside)
-                    else -> OnItsSide(deck, player, track, seek, open, inside)
+                    desktop -> DesktopWithBar(deck, player, track, open, resting)
+                    upright -> Upright(deck, player, track, seek, open, resting, inside)
+                    else -> OnItsSide(deck, player, track, seek, open, resting, inside)
                 }
             }
         }
@@ -345,7 +346,7 @@ private class Kept(var side: Int = 0, var width: Int = 0, var titles: Int = 0)
 
 /** The artwork, the titles, the controls, and the tabs at the foot. With a panel [open], the artwork and the titles shrink to a line above it. */
 @Composable
-private fun Upright(deck: Deck, player: PlayerState, track: Track, seek: Seek, open: Boolean, modifier: Modifier) {
+private fun Upright(deck: Deck, player: PlayerState, track: Track, seek: Seek, open: Boolean, resting: Resting, modifier: Modifier) {
     val away = animateFloatAsState(if (open) 1f else 0f, tween(280, easing = settle), label = "panel")
     val shut by remember { derivedStateOf { away.value <= 0f } }
     val opened by remember { derivedStateOf { away.value >= 1f } }
@@ -357,7 +358,7 @@ private fun Upright(deck: Deck, player: PlayerState, track: Track, seek: Seek, o
             }
             Column(Modifier.layoutId("foot")) {
                 Controls(player, track, seek, shade = open, away = away, under = away)
-                SideTabs(player.fullTab.takeIf { open }, foot = true) { if (open && it == player.fullTab) hidePanel() else showTab(it) }
+                SideTabs(player.fullTab.takeIf { open }, resting.shown, foot = true) { if (open && it == player.fullTab) hidePanel() else showTab(it) }
             }
             // Over the visualiser, which rises behind them.
             if (!opened) Titles(deck, player, track, Modifier.layoutId("titles").fillMaxWidth())
@@ -423,7 +424,7 @@ private fun Upright(deck: Deck, player: PlayerState, track: Track, seek: Seek, o
 
 /** A phone on its side: the artwork on the left, the rest on the right. With a panel [open], that has the right, and the controls go under the artwork. */
 @Composable
-private fun OnItsSide(deck: Deck, player: PlayerState, track: Track, seek: Seek, open: Boolean, modifier: Modifier) = Box(modifier) {
+private fun OnItsSide(deck: Deck, player: PlayerState, track: Track, seek: Seek, open: Boolean, resting: Resting, modifier: Modifier) = Box(modifier) {
     val folded = remember { mutableFloatStateOf(1f) }
     Row(Modifier.fillMaxSize().padding(start = 52.dp, end = 16.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(0.44f).fillMaxHeight().padding(vertical = 12.dp), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -435,12 +436,12 @@ private fun OnItsSide(deck: Deck, player: PlayerState, track: Track, seek: Seek,
         }
         Column(Modifier.weight(0.56f).fillMaxHeight()) {
             if (open) {
-                SideTabs(player.fullTab, onClose = ::hidePanel) { if (it != player.fullTab) showTab(it) }
+                SideTabs(player.fullTab, resting.shown, onClose = ::hidePanel) { if (it != player.fullTab) showTab(it) }
                 Panel(player.fullTab, big = true, Modifier.weight(1f).padding(top = 8.dp))
             } else {
                 Box(Modifier.weight(1f).padding(horizontal = MARGIN), Alignment.CenterStart) { Titles(deck, player, track) }
                 Controls(player, track, seek, shade = false)
-                SideTabs(null, foot = true) { showTab(it) }
+                SideTabs(null, resting.shown, foot = true) { showTab(it) }
             }
         }
     }
@@ -469,7 +470,7 @@ private class BarHeight(var px: Int = 0)
  * comes back.
  */
 @Composable
-private fun DesktopWithBar(deck: Deck, player: PlayerState, track: Track, open: Boolean) {
+private fun DesktopWithBar(deck: Deck, player: PlayerState, track: Track, open: Boolean, resting: Resting) {
     val context = LocalContext.current
     val kept = remember { context.getSharedPreferences("player", Context.MODE_PRIVATE) }
     val shown = remember { Animatable(if (kept.getBoolean("bar_hidden", false)) 0f else 1f) }
@@ -497,7 +498,7 @@ private fun DesktopWithBar(deck: Deck, player: PlayerState, track: Track, open: 
         },
     ) {
         Column(Modifier.fillMaxSize()) {
-            Desktop(deck, player, track, open, Modifier.weight(1f).statusBarsPadding())
+            Desktop(deck, player, track, open, resting, Modifier.weight(1f).statusBarsPadding())
             Column(
                 Modifier
                     .layout { measurable, constraints ->
@@ -523,7 +524,7 @@ private fun DesktopWithBar(deck: Deck, player: PlayerState, track: Track, open: 
 
 /** The artwork with its titles, the tabs beside it, and the arrow between them that puts those away: one piece, centred. */
 @Composable
-private fun Desktop(deck: Deck, player: PlayerState, track: Track, open: Boolean, modifier: Modifier) = BoxWithConstraints(modifier) {
+private fun Desktop(deck: Deck, player: PlayerState, track: Track, open: Boolean, resting: Resting, modifier: Modifier) = BoxWithConstraints(modifier) {
     val away = animateFloatAsState(if (open) 0f else 1f, tween(280, easing = settle), label = "away")
     val gone by remember { derivedStateOf { away.value > 0.98f } }
     // The larger title goes with artwork over 420.
@@ -531,12 +532,12 @@ private fun Desktop(deck: Deck, player: PlayerState, track: Track, open: Boolean
     Layout(
         {
             if (!gone) Column(Modifier.layoutId("side")) {
-                SideTabs(player.fullTab) { if (it != player.fullTab) showTab(it) }
+                SideTabs(player.fullTab, resting.shown) { if (it != player.fullTab) showTab(it) }
                 Panel(player.fullTab, big = true, Modifier.weight(1f).padding(top = 12.dp))
             }
             Titles(deck, player, track, Modifier.layoutId("titles"), big, plays = false)
             DeckView(deck, Modifier.layoutId("deck"))
-            IconButton(if (open) R.drawable.ic_chevron_right else R.drawable.ic_chevron_left, if (open) "Hide the tabs" else "Show the tabs", Modifier.layoutId("arrow"), 18.dp, look.textDim) {
+            IconButton(if (open) R.drawable.ic_chevron_right else R.drawable.ic_chevron_left, if (open) "Hide the tabs" else "Show the tabs", Modifier.layoutId("arrow").then(resting.shown), 18.dp, look.textDim) {
                 Core.send("ToggleFullArtOnly")
             }
             CloseButton(Modifier.layoutId("close"))
