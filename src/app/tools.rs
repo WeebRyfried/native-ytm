@@ -22,6 +22,8 @@ enum Event {
     Updated(Result<String, String>),
     /// Google's sign-in window: the cookie, none if it was closed.
     Google(Result<Option<String>, String>),
+    /// The same, unseen: new cookies, none if Google wants the person.
+    Renewed(Result<Option<String>, String>),
     Cookies { auto: bool, result: Result<(&'static str, String), String> },
 }
 
@@ -34,6 +36,15 @@ pub struct Tools {
     pub signing: bool,
     /// Google's sign-in window, while it is open.
     window: Option<tokio::task::JoinHandle<()>>,
+    /// New cookies being got for the sign-in, and when that last began.
+    renewing: Option<tokio::task::JoinHandle<()>>,
+    renewed: Option<Instant>,
+    /// YouTube ended the sign-in: whether it is over rests on the renewal.
+    pub(super) ended: bool,
+    /// When to see whether the sign-in is due new cookies.
+    renew_check: Instant,
+    /// Google's profile being deleted: a new sign-in waits for it.
+    forgetting: Option<tokio::task::JoinHandle<()>>,
     /// The sign-in being asked for was cancelled: its answer is let go.
     cancelled: bool,
     /// What the last check or update said, and whether it went wrong.
@@ -71,6 +82,11 @@ impl Default for Tools {
             latest: None,
             job: None,
             window: None,
+            renewing: None,
+            renewed: None,
+            ended: false,
+            renew_check: Instant::now() + Duration::from_secs(30),
+            forgetting: None,
             signing: false,
             cancelled: false,
             said: None,
@@ -82,6 +98,10 @@ impl Default for Tools {
         }
     }
 }
+
+/// How old the cookies get before new ones are asked for: Google ends a
+/// session whose cookies nobody renews in a day or two.
+const RENEW_AFTER: Duration = Duration::from_secs(12 * 3600);
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -106,6 +126,12 @@ impl App {
     pub(super) fn tools_tick(&mut self) {
         while let Ok(event) = self.tools.done.1.try_recv() {
             self.on_tool(event);
+        }
+        if Instant::now() >= self.tools.renew_check {
+            self.tools.renew_check = Instant::now() + Duration::from_secs(3600);
+            if self.signed_in && self.sign_in.is_none() && self.online() && self.sign_in_age().is_some_and(|age| age > RENEW_AFTER) {
+                self.renew_sign_in();
+            }
         }
         if self.tools.check_due.is_some_and(|at| Instant::now() >= at) {
             self.tools.check_due = None;
@@ -164,6 +190,85 @@ impl App {
         });
     }
 
+    /// How long ago the cookies kept were got.
+    fn sign_in_age(&self) -> Option<Duration> {
+        std::fs::metadata(self.paths.account()).ok()?.modified().ok()?.elapsed().ok()
+    }
+
+    /// Asks Google, unseen, for new cookies for the sign-in made on its
+    /// page. False when there is none to ask with, or it was just asked.
+    pub(super) fn renew_sign_in(&mut self) -> bool {
+        let profile = self.paths.google();
+        if !profile.is_dir() || self.tools.window.is_some() {
+            return false;
+        }
+        if self.tools.renewing.is_some() {
+            return true;
+        }
+        if self.tools.renewed.is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
+            return false;
+        }
+        self.tools.renewed = Some(Instant::now());
+        let (tx, wake) = self.send_tool();
+        self.tools.renewing = Some(self.backend.runtime.spawn(async move {
+            let result = crate::google_sign_in::obtain(&profile, true).await.map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Event::Renewed(result));
+            wake();
+        }));
+        true
+    }
+
+    fn on_renewed(&mut self, result: Result<Option<String>, String>) {
+        let ended = std::mem::take(&mut self.tools.ended);
+        let auth = result.as_ref().ok().and_then(Option::as_deref).map(|header| crate::api::client::Auth {
+            cookies: super::parse_cookies(header),
+            auth_user: 0,
+        });
+        if let (Ok(Some(header)), Some(auth)) = (&result, auth.filter(|a| a.is_usable())) {
+            log::info!("the sign-in was renewed");
+            crate::platform::save_cookie(&self.paths.account(), header);
+            self.backend.send(Request::SetAuth(Some(auth)));
+            if ended {
+                // What came meanwhile came as if signed out.
+                self.backend.send(Request::Account);
+                self.backend.send(Request::LibraryPlaylists);
+                self.kept_pages.clear();
+                self.pages.clear();
+                self.request_page(&self.route.clone(), false);
+            }
+            return;
+        }
+        match result {
+            Err(error) => log::warn!("the sign-in was not renewed: {error}"),
+            Ok(_) => log::info!("the sign-in was not renewed: Google wants the person"),
+        }
+        if ended {
+            self.sign_in_ended();
+        }
+    }
+
+    /// Forgets Google's sign-in: signed out, or signed in another way.
+    pub fn forget_google(&mut self) {
+        if let Some(renewing) = self.tools.renewing.take() {
+            renewing.abort();
+        }
+        self.tools.ended = false;
+        let profile = self.paths.google();
+        if !profile.exists() {
+            return;
+        }
+        self.tools.forgetting = Some(self.backend.runtime.spawn(async move {
+            // WebView2 lets go of it a moment after its window has gone.
+            for _ in 0..20 {
+                match tokio::fs::remove_dir_all(&profile).await {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => tokio::time::sleep(Duration::from_millis(500)).await,
+                    _ => return,
+                }
+            }
+            log::warn!("Google's sign-in could not be deleted from {}", profile.display());
+        }));
+    }
+
     /// Opens Google's sign-in window, unless it is open.
     pub(super) fn sign_in_with_google(&mut self) {
         let Some(dialog) = &mut self.sign_in else {
@@ -174,9 +279,17 @@ impl App {
         }
         dialog.error = None;
         dialog.busy = true;
+        if let Some(renewing) = self.tools.renewing.take() {
+            renewing.abort();
+        }
+        let forgetting = self.tools.forgetting.take();
+        let profile = self.paths.google();
         let (tx, wake) = self.send_tool();
         self.tools.window = Some(self.backend.runtime.spawn(async move {
-            let result = crate::google_sign_in::obtain().await.map_err(|e| format!("{e:#}"));
+            if let Some(forgetting) = forgetting {
+                let _ = forgetting.await;
+            }
+            let result = crate::google_sign_in::obtain(&profile, false).await.map_err(|e| format!("{e:#}"));
             let _ = tx.send(Event::Google(result));
             wake();
         }));
@@ -245,6 +358,8 @@ impl App {
             // Cancelled as it answered: let go.
             Event::Google(_) if self.tools.window.take().is_none() => return,
             Event::Google(_) => {}
+            Event::Renewed(_) if self.tools.renewing.take().is_none() => return,
+            Event::Renewed(_) => {}
             _ => self.tools.job = None,
         }
         match event {
@@ -310,13 +425,17 @@ impl App {
                     }
                 }
             }
+            Event::Renewed(result) => self.on_renewed(result),
             Event::Google(result) => {
                 let Some(dialog) = &mut self.sign_in else {
                     return;
                 };
                 dialog.busy = false;
                 match result {
-                    Ok(Some(cookie)) => self.actions.push(crate::model::Action::SignIn(cookie)),
+                    Ok(Some(cookie)) => {
+                        dialog.google = true;
+                        self.actions.push(crate::model::Action::SignIn(cookie));
+                    }
                     // Closed: the other ways are there.
                     Ok(None) => {}
                     Err(error) => {
@@ -335,6 +454,7 @@ impl App {
                     }
                     let dialog = self.sign_in.get_or_insert_with(|| SignInDialog::silent());
                     dialog.from = Some(browser.to_owned());
+                    dialog.google = false;
                     dialog.silent |= auto;
                     self.actions.push(crate::model::Action::SignIn(header));
                 }

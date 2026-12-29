@@ -307,6 +307,12 @@ impl Paths {
         self.cache.parent().map_or_else(|| self.cache.join("bin"), |p| p.join("bin"))
     }
 
+    /// The browser profile Google stays signed in to (src/google_sign_in.rs).
+    /// Not in the cache: it is the person's sign-in.
+    pub fn google(&self) -> PathBuf {
+        self.cache.parent().map_or_else(|| self.cache.join("google"), |p| p.join("google"))
+    }
+
     /// Short-lived files: yt-dlp's cookie file while it runs.
     pub fn scratch(&self) -> PathBuf {
         self.cache.join("scratch")

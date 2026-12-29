@@ -292,6 +292,7 @@ fn sign_in(app: &mut App, ctx: &egui::Context) {
                             leave = true;
                         }
                         dialog.way = other;
+                        dialog.google = false;
                         dialog.error = None;
                     }
                 }
@@ -356,6 +357,7 @@ fn forget_sign_in(app: &mut App) {
     app.backend.send(crate::backend::Request::SetAuth(None));
     app.signed_in = false;
     app.tools.cancel_sign_in();
+    app.forget_google();
 }
 
 /// On the first start: whether to sign in from the browser by itself.
