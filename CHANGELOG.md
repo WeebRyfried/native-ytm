@@ -4,6 +4,13 @@ What changed in each version of Native YTM, newest first. After an update,
 the app shows what is new since the version it had; this file is built into
 it for that (src/changelog.rs).
 
+## 0.5.11 — 29 December 2026
+
+Google's sign-in on Windows lasts.
+
+- **Signed in stays signed in.** The sign-in from Google's page is renewed quietly now; before, YouTube ended it within a day or two.
+- **No signing in from scratch.** Should YouTube end it all the same, Google is still signed in: Sign in goes straight through. Sign out forgets Google too.
+
 ## 0.5.10 — 26 December 2026
 
 Sign in with Google inside the Windows app, lyrics in time over Bluetooth, and a calmer full player.

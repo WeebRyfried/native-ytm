@@ -210,11 +210,13 @@ pub struct SignInDialog {
     /// The browser the sign-in came from.
     pub from: Option<String>,
     pub way: SignInWay,
+    /// The cookie came from Google's page.
+    pub google: bool,
 }
 
 impl SignInDialog {
     pub fn new() -> Self {
-        Self { text: String::new(), error: None, busy: false, silent: false, from: None, way: if cfg!(windows) { SignInWay::Google } else { SignInWay::Browser } }
+        Self { text: String::new(), error: None, busy: false, silent: false, from: None, google: false, way: if cfg!(windows) { SignInWay::Google } else { SignInWay::Browser } }
     }
 
     pub fn silent() -> Self {
@@ -1469,10 +1471,15 @@ impl App {
                     if let Some(dialog) = self.sign_in.as_mut().filter(|d| d.busy) {
                         dialog.busy = false;
                         let from = dialog.from.clone();
+                        let google = dialog.google;
                         if let Err(_) = self.save_cookie_from_dialog() {
                             return;
                         }
                         self.sign_in = None;
+                        if !google {
+                            // Another account's, maybe: not renewed into this one.
+                            self.forget_google();
+                        }
                         let from = from.map(|b| format!(" from {b}")).unwrap_or_default();
                         self.toast(format!("Signed in as {}{from}", account.name), ToastKind::Info);
                         self.pages.clear();
@@ -1483,6 +1490,7 @@ impl App {
                 Err(error) => {
                     if let Some(dialog) = self.sign_in.as_mut().filter(|d| d.busy) {
                         dialog.busy = false;
+                        let google = dialog.google;
                         let said = match &dialog.from {
                             Some(browser) => format!("YouTube Music turned down the sign-in from {browser}. Sign in again at music.youtube.com there."),
                             None => format!("YouTube Music didn't accept that cookie ({error}). Copy it again from a signed-in tab."),
@@ -1495,19 +1503,18 @@ impl App {
                         }
                         self.backend.send(Request::SetAuth(None));
                         self.signed_in = false;
+                        if google {
+                            // Turned down: the next try starts afresh.
+                            self.forget_google();
+                        }
                     } else if error.contains("not signed in") {
-                        // The saved cookie no longer signs in: YouTube ended
-                        // the session (a sign-out in that browser, say).
-                        self.backend.send(Request::SetAuth(None));
-                        crate::platform::forget_cookie(&self.paths.account());
-                        self.signed_in = false;
-                        self.playlists.clear();
-                        self.toast(
-                            "Your YouTube Music sign-in has ended. Sign in again to see your library.",
-                            ToastKind::Error,
-                        );
-                        // Taken again from the browser, when that is on.
-                        self.auto_sign_in();
+                        // The saved cookie no longer signs in. Google may
+                        // give new ones; otherwise it is over.
+                        if self.renew_sign_in() {
+                            self.tools.ended = true;
+                        } else {
+                            self.sign_in_ended();
+                        }
                     } else {
                         // Most likely offline: keep the sign-in for later.
                         log::warn!("account: {error}");
@@ -1537,6 +1544,17 @@ impl App {
                 }
             }
         }
+    }
+
+    /// YouTube ended the session (a sign-out in that browser, say).
+    fn sign_in_ended(&mut self) {
+        self.backend.send(Request::SetAuth(None));
+        crate::platform::forget_cookie(&self.paths.account());
+        self.signed_in = false;
+        self.playlists.clear();
+        self.toast("Your YouTube Music sign-in has ended. Sign in again to see your library.", ToastKind::Error);
+        // Taken again from the browser, when that is on.
+        self.auto_sign_in();
     }
 
     fn save_cookie_from_dialog(&mut self) -> Result<(), ()> {
@@ -4138,6 +4156,7 @@ impl App {
             Action::SignOut => {
                 // Signed out by hand: not straight back in from the browser.
                 self.tools.paused = true;
+                self.forget_google();
                 self.kept_pages.clear();
                 self.backend.send(Request::SetAuth(None));
                 crate::platform::forget_cookie(&self.paths.account());

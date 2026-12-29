@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-v0.5.10-ff0033?style=flat-square" alt="Download v0.5.10"></a>
+  <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-v0.5.11-ff0033?style=flat-square" alt="Download v0.5.11"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows x64">
   <img src="https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
   <img src="https://img.shields.io/badge/UI-egui%20%2B%20OpenGL-1f1f1f?style=flat-square" alt="egui and OpenGL">
@@ -225,8 +225,9 @@ artwork stays within a budget.
    **Run anyway**.)
 2. **Sign in**, if you like (browsing, search and playback need no
    account). **Sign in** opens Google's own page in a window of the app's
-   (Edge's WebView2, in private); the app takes only the cookies YouTube
-   Music is left with, never what you type. Or take the sign-in from
+   (Edge's WebView2); the app takes only the cookies YouTube Music is
+   left with, never what you type. Google stays signed in there, in a
+   profile of the app's own, to renew them; **Sign out** deletes it. Or take the sign-in from
    Firefox through [yt-dlp](https://github.com/yt-dlp/yt-dlp) (*From a
    browser*; Chrome and Edge lock theirs away from other apps), or copy
    the `cookie` header of a `music.youtube.com` request from a browser's
